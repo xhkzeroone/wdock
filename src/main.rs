@@ -60,7 +60,7 @@ use wayland_protocols_plasma::screencast::v1::client::{
 
 use crate::apps::Apps;
 use crate::config::Config;
-use crate::dock::{Action, Dock, Item, Metrics, WinInfo};
+use crate::dock::{Action, Dock, Item, Metrics, Task, WinInfo};
 use crate::windows::Windows;
 
 const BTN_LEFT: u32 = 0x110;
@@ -234,7 +234,7 @@ impl State {
         let mut items: Vec<Item> = vec![];
         for id in self.cfg.pinned.clone() {
             let Some(app) = self.apps.get(&id) else { continue };
-            items.push(Item { key: id.clone(), app: Some(id.clone()), name: app.name.clone(), icon: app.icon.clone(), pinned: true, windows: vec![] });
+            items.push(Item { key: id.clone(), app: Some(id.clone()), name: app.name.clone(), icon: app.icon.clone(), pinned: true, actions: vec![], windows: vec![] });
         }
         let wins: Vec<(u64, String, String, bool, bool, bool)> = self
             .windows
@@ -256,7 +256,7 @@ impl State {
                 Some(a) => (a.name.clone(), a.icon.clone()),
                 None => (if title.is_empty() { app_id.clone() } else { title.clone() }, (!app_id.is_empty()).then(|| app_id.clone())),
             };
-            items.push(Item { key: gkey, app, name, icon, pinned: false, windows: vec![info] });
+            items.push(Item { key: gkey, app, name, icon, pinned: false, actions: vec![], windows: vec![info] });
         }
         // app vừa mở (từ menu Start) chưa ghim, chưa có cửa sổ: tạm có ô để icon nảy
         let pending: Vec<String> = self.dock.launching().map(str::to_string).collect();
@@ -265,13 +265,19 @@ impl State {
                 continue;
             }
             if let Some(a) = self.apps.get(&id) {
-                items.push(Item { key: id.clone(), app: Some(id.clone()), name: a.name.clone(), icon: a.icon.clone(), pinned: false, windows: vec![] });
+                items.push(Item { key: id.clone(), app: Some(id.clone()), name: a.name.clone(), icon: a.icon.clone(), pinned: false, actions: vec![], windows: vec![] });
             }
         }
+        self.fill_actions(&mut items);
         items
     }
 
     fn launch(&mut self, id: &str, qh: &QueueHandle<State>) {
+        self.launch_action(id, None, qh)
+    }
+
+    /// Chạy app, hoặc một desktop action của nó (`action`: id trong `Actions=`).
+    fn launch_action(&mut self, id: &str, action: Option<&str>, qh: &QueueHandle<State>) {
         if self.apps.get(id).is_none() {
             return;
         }
@@ -283,17 +289,30 @@ impl State {
                     app_id: Some(id.trim_end_matches(".desktop").to_string()),
                     seat_and_serial: Some((seat.clone(), serial)),
                     surface: Some(self.surface().clone()),
-                    udata: id.to_string(),
+                    udata: match action {
+                        Some(x) => format!("{id}\n{x}"),
+                        None => id.to_string(),
+                    },
                 },
             ),
-            _ => self.spawn(id, None),
+            _ => self.spawn(id, action, None),
         }
     }
 
-    fn spawn(&self, id: &str, token: Option<&str>) {
+    fn spawn(&self, id: &str, action: Option<&str>, token: Option<&str>) {
         if let Some(app) = self.apps.get(id) {
-            if let Err(e) = apps::launch(app, token) {
+            let act = action.and_then(|x| self.apps.actions(id).iter().find(|a| a.id == x));
+            if let Err(e) = apps::launch(app, act, token) {
                 eprintln!("wdock: không chạy được {id}: {e}");
+            }
+        }
+    }
+
+    /// Desktop action của các ô có app.
+    fn fill_actions(&self, items: &mut [Item]) {
+        for it in items {
+            if let Some(a) = &it.app {
+                it.actions = self.apps.actions(a).iter().map(|x| Task { id: x.id.clone(), name: x.name.clone(), icon: x.icon.clone() }).collect();
             }
         }
     }
@@ -331,6 +350,7 @@ impl State {
     fn act(&mut self, a: Action, qh: &QueueHandle<State>) {
         match a {
             Action::Launch(id) => self.launch(&id, qh),
+            Action::LaunchAction(id, x) => self.launch_action(&id, Some(&x), qh),
             Action::Click(key) => self.click(&key, qh),
             Action::Activate(w) => self.windows.activate(w, self.seat.as_ref()),
             Action::Close(w) => self.windows.close(w),
@@ -1262,7 +1282,11 @@ impl KeyboardHandler for State {
 impl ActivationHandler for State {
     type RequestUdata = String;
     fn new_token(&mut self, token: String, data: &RequestData<String>) {
-        self.spawn(&data.udata, Some(&token));
+        let (id, action) = match data.udata.split_once('\n') {
+            Some((id, a)) => (id, Some(a)),
+            None => (data.udata.as_str(), None),
+        };
+        self.spawn(id, action, Some(&token));
     }
 }
 

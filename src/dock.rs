@@ -23,6 +23,8 @@ pub struct Item {
     /// Tên icon trong icon theme hoặc đường dẫn tuyệt đối.
     pub icon: Option<String>,
     pub pinned: bool,
+    /// Desktop action của app, cho menu chuột phải.
+    pub actions: Vec<Task>,
     /// Cửa sổ, theo thứ tự mở.
     pub windows: Vec<WinInfo>,
 }
@@ -44,9 +46,23 @@ impl Item {
     }
 }
 
+/// Một desktop action của app trong menu chuột phải (như mục "Tasks" của jump list).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Task {
+    pub id: String,
+    pub name: String,
+    /// Icon riêng của action; không có thì vẽ icon của app.
+    pub icon: Option<String>,
+}
+
+/// Id quen dùng của desktop action "mở cửa sổ mới" (Firefox, Chromium, Edge, các app w*).
+pub const NEW_WINDOW_ACTION: &str = "new-window";
+
 pub enum Action {
     /// Chạy app (desktop file ID).
     Launch(String),
+    /// Chạy một desktop action của app: (desktop file ID, id của action).
+    LaunchAction(String, String),
     /// Bấm vào ô có cửa sổ: kích hoạt / thu nhỏ / xoay vòng (xem `main`).
     Click(String),
     Activate(u64),
@@ -1063,9 +1079,29 @@ fn item_menu(ui: &mut egui::Ui, it: &Item, acts: &mut Vec<Action>) -> (bool, boo
         ctxmenu::separator(ui);
     }
     if let Some(app) = &it.app {
+        // việc riêng của app (Actions= trong desktop file), như mục "Tasks" của jump list
+        // trừ "new-window": mục "Cửa sổ mới" của dock bên dưới đã làm việc đó (và dùng nó)
+        let tasks: Vec<&Task> = it.actions.iter().filter(|t| t.id != NEW_WINDOW_ACTION).take(12).collect();
+        for t in &tasks {
+            // icon theo màu thật (của action, không có thì của app), không phải icon nét của menu
+            let icon = t.icon.as_deref().or(it.icon.as_deref());
+            let paint = |ui: &egui::Ui, r: Rect, _: Color32| {
+                let px = (r.width() * ui.ctx().pixels_per_point()).ceil() as u32;
+                paint_icon(ui.ctx(), ui.painter(), r, icon, &it.key, px, ui.visuals().dark_mode);
+            };
+            if ctxmenu::row(ui, Some(&paint), &t.name, "", true, false, false).clicked() {
+                acts.push(Action::LaunchAction(app.clone(), t.id.clone()));
+                done = true;
+            }
+        }
+        if !tasks.is_empty() {
+            ctxmenu::separator(ui);
+        }
         let label = if it.windows.is_empty() { t!("dock.open") } else { t!("dock.new_window") };
         if ctxmenu::item(ui, Some(Icon::Open), &format!("{label}: {}", it.name), "", true).clicked() {
-            acts.push(Action::Launch(app.clone()));
+            // app có cửa sổ mà chạy lại không kèm gì thì nhiều app chỉ mở tab / gọi cửa sổ cũ lên
+            let new_window = !it.windows.is_empty() && it.actions.iter().any(|t| t.id == NEW_WINDOW_ACTION);
+            acts.push(if new_window { Action::LaunchAction(app.clone(), NEW_WINDOW_ACTION.into()) } else { Action::Launch(app.clone()) });
             done = true;
         }
         let (text, a) = if it.pinned { (t!("dock.unpin"), Action::Unpin(app.clone())) } else { (t!("dock.pin"), Action::Pin(app.clone())) };
@@ -1118,7 +1154,7 @@ mod tests {
     use super::*;
 
     fn item(k: &str) -> Item {
-        Item { key: k.into(), app: None, name: k.into(), icon: None, pinned: true, windows: vec![] }
+        Item { key: k.into(), app: None, name: k.into(), icon: None, pinned: true, actions: vec![], windows: vec![] }
     }
 
     /// Rê chuột ngang qua dock từng điểm một, ghi lại vị trí các ô mỗi khung hình.

@@ -15,22 +15,61 @@ pub struct Apps {
     by_wmclass: HashMap<String, String>,
     by_last: HashMap<String, String>,
     by_exec: HashMap<String, String>,
+    /// desktop file ID → các mục `[Desktop Action …]` (cửa sổ riêng tư mới, soạn thư…)
+    actions: HashMap<String, Vec<AppAction>>,
 }
 
-fn startup_wm_class(app: &DesktopApp) -> Option<String> {
-    let t = fs::read_to_string(&app.path).ok()?;
-    let mut main = false;
-    for l in t.lines() {
+/// Một mục của `Actions=` trong desktop entry: việc riêng của app, hiện trong menu chuột phải
+/// (như jump list của Windows).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppAction {
+    pub id: String,
+    pub name: String,
+    pub exec: String,
+    /// `Icon=` của action (tên trong icon theme hoặc đường dẫn), không có thì dùng icon của app.
+    pub icon: Option<String>,
+}
+
+/// Đọc `StartupWMClass` và các desktop action từ file của app (một lần đọc file).
+fn parse_extra(text: &str, lang: &str) -> (Option<String>, Vec<AppAction>) {
+    let mut group = String::new();
+    let mut wm_class = None;
+    let mut order: Vec<String> = vec![];
+    let mut kv: HashMap<String, HashMap<String, String>> = HashMap::new();
+    for l in text.lines() {
         let l = l.trim();
         if l.starts_with('[') {
-            main = l == "[Desktop Entry]";
-        } else if main {
-            if let Some(v) = l.strip_prefix("StartupWMClass=") {
-                return Some(v.trim().to_lowercase());
+            group = l.trim_matches(|c| c == '[' || c == ']').to_string();
+            continue;
+        }
+        if l.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = l.split_once('=') else { continue };
+        let (k, v) = (k.trim(), v.trim());
+        if group == "Desktop Entry" {
+            match k {
+                "StartupWMClass" => wm_class = Some(v.to_lowercase()),
+                "Actions" => order = v.split(';').map(str::trim).filter(|a| !a.is_empty()).map(String::from).collect(),
+                _ => {}
             }
+        } else if let Some(a) = group.strip_prefix("Desktop Action ") {
+            kv.entry(a.to_string()).or_default().insert(k.to_string(), v.to_string());
         }
     }
-    None
+    let short = lang.split(['_', '.', '@']).next().unwrap_or(lang);
+    let actions = order
+        .into_iter()
+        .filter_map(|id| {
+            let g = kv.get(&id)?;
+            let name = g.get(&format!("Name[{lang}]")).or_else(|| g.get(&format!("Name[{short}]"))).or_else(|| g.get("Name"))?.clone();
+            // không có Exec (chỉ chạy qua D-Bus): bỏ qua
+            let exec = g.get("Exec").filter(|e| !e.is_empty())?.clone();
+            let icon = g.get("Icon").filter(|i| !i.is_empty()).cloned();
+            Some(AppAction { id, name, exec, icon })
+        })
+        .collect();
+    (wm_class, actions)
 }
 
 fn exec_basename(exec: &str) -> Option<String> {
@@ -48,11 +87,17 @@ impl Apps {
         let mut by_wmclass = HashMap::new();
         let mut by_last = HashMap::new();
         let mut by_exec = HashMap::new();
+        let mut actions = HashMap::new();
+        let lang = rust_i18n::locale().to_string();
         for app in db.all() {
             let stem = app.id.trim_end_matches(".desktop").to_lowercase();
             by_id.entry(stem.clone()).or_insert_with(|| app.id.clone());
-            if let Some(w) = startup_wm_class(app) {
+            let (wm_class, acts) = fs::read_to_string(&app.path).map(|t| parse_extra(&t, &lang)).unwrap_or_default();
+            if let Some(w) = wm_class {
                 by_wmclass.entry(w).or_insert_with(|| app.id.clone());
+            }
+            if !acts.is_empty() {
+                actions.insert(app.id.clone(), acts);
             }
             if let Some(last) = stem.rsplit('.').next() {
                 by_last.entry(last.to_string()).or_insert_with(|| app.id.clone());
@@ -61,7 +106,12 @@ impl Apps {
                 by_exec.entry(b).or_insert_with(|| app.id.clone());
             }
         }
-        Apps { db, by_id, by_wmclass, by_last, by_exec }
+        Apps { db, by_id, by_wmclass, by_last, by_exec, actions }
+    }
+
+    /// Desktop action của app (rỗng nếu không có).
+    pub fn actions(&self, id: &str) -> &[AppAction] {
+        self.actions.get(id).map(Vec::as_slice).unwrap_or(&[])
     }
 
     /// Mọi app hiện trong menu, cho menu Start.
@@ -134,10 +184,10 @@ fn split_exec(exec: &str) -> Vec<String> {
     out
 }
 
-/// Câu lệnh chạy app, không kèm file (bỏ các mã `%f %u …`).
-fn argv(app: &DesktopApp) -> Vec<String> {
+/// Câu lệnh chạy app (`exec`: dòng Exec của app hoặc của một action), không kèm file (bỏ các mã `%f %u …`).
+fn argv(app: &DesktopApp, exec: &str) -> Vec<String> {
     let mut out = vec![];
-    for w in split_exec(&app.exec) {
+    for w in split_exec(exec) {
         match w.as_str() {
             "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => {}
             "%i" => {
@@ -172,9 +222,10 @@ fn in_path(prog: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(prog).is_file()))
 }
 
-/// Chạy app (tách khỏi dock). `token`: XDG activation token để compositor cho cửa sổ mới nhận focus.
-pub fn launch(app: &DesktopApp, token: Option<&str>) -> std::io::Result<()> {
-    let mut a = argv(app);
+/// Chạy app (tách khỏi dock), hoặc một desktop action của nó (`action`: id trong `Actions=`).
+/// `token`: XDG activation token để compositor cho cửa sổ mới nhận focus.
+pub fn launch(app: &DesktopApp, action: Option<&AppAction>, token: Option<&str>) -> std::io::Result<()> {
+    let mut a = argv(app, action.map_or(&app.exec, |x| &x.exec));
     if a.is_empty() {
         return Err(std::io::Error::other("Exec rỗng"));
     }
@@ -202,6 +253,23 @@ mod tests {
         assert_eq!(exec_basename("/usr/bin/dolphin %u").as_deref(), Some("dolphin"));
         assert_eq!(exec_basename("env FOO=1 firefox %u").as_deref(), Some("firefox"));
         assert_eq!(exec_basename("flatpak run org.x.App").as_deref(), None);
+    }
+
+    #[test]
+    fn desktop_actions() {
+        let t = "[Desktop Entry]\nName=Firefox\nExec=firefox %u\nStartupWMClass=Firefox\nActions=new-window;new-private-window;dbus-only;missing;\n\n\
+                 [Desktop Action new-window]\nName=New Window\nName[vi]=Cửa sổ mới\nExec=firefox --new-window %u\n\n\
+                 [Desktop Action new-private-window]\nName=New Private Window\nIcon=private\nExec=firefox --private-window %u\n\n\
+                 [Desktop Action dbus-only]\nName=Only D-Bus\n\n\
+                 [Desktop Action unlisted]\nName=Unlisted\nExec=x\n";
+        let (wm, acts) = parse_extra(t, "vi_VN");
+        assert_eq!(wm.as_deref(), Some("firefox"));
+        let names: Vec<&str> = acts.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Cửa sổ mới", "New Private Window"]);
+        assert_eq!(acts[1].id, "new-private-window");
+        assert_eq!(acts[1].exec, "firefox --private-window %u");
+        assert_eq!(acts[0].icon, None);
+        assert_eq!(acts[1].icon.as_deref(), Some("private"));
     }
 }
 
