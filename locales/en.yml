@@ -49,6 +49,10 @@ set:
   look: Look
   icon_size: Icon size
   radius: Corner radius
+  style: Style
+  style_desc: Liquid Glass looks best with blur on
+  acrylic: Acrylic
+  glass: Liquid Glass
   opacity: Background opacity
   blur: Blur what is behind
   theme: Theme

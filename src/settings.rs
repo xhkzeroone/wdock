@@ -5,7 +5,7 @@
 use egui::{pos2, vec2, Color32, CornerRadius, FontId, Response, RichText, Sense, Stroke, StrokeKind, Ui};
 use w11ui::{icons, tokens};
 
-use crate::config::{Config, Hover};
+use crate::config::{Config, Hover, Style};
 
 const W: f32 = 404.0;
 const ROW_H: f32 = 46.0;
@@ -172,12 +172,18 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
     let col = tokens::colors(ui.visuals());
     let fill = if dark { Color32::from_rgba_unmultiplied(32, 32, 32, 238) } else { Color32::from_rgba_unmultiplied(243, 243, 243, 242) };
     let mut close = false;
-    egui::Frame::new()
+    let glass = cfg.style == Style::Glass;
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let mut frame = egui::Frame::new()
         .fill(fill)
         .stroke(Stroke::new(1.0, col.stroke_hairline))
         .corner_radius(CornerRadius::same(12))
         .shadow(tokens::shadow_flyout(dark))
-        .inner_margin(egui::Margin { left: 18, right: 18, top: 14, bottom: 18 })
+        .inner_margin(egui::Margin { left: 18, right: 18, top: 14, bottom: 18 });
+    if glass {
+        frame = frame.fill(Color32::TRANSPARENT).stroke(Stroke::NONE).shadow(egui::Shadow::NONE);
+    }
+    let fr = frame
         .show(ui, |ui| {
             ui.set_width(W);
             ui.horizontal(|ui| {
@@ -204,6 +210,14 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
             section(ui, t!("set.look"), |ui, c| {
                 c.row(ui, &t!("set.icon_size"), None, |ui| slider(ui, &mut cfg.icon_size, 20.0..=64.0, 1.0, px));
                 c.row(ui, &t!("set.radius"), None, |ui| slider(ui, &mut cfg.radius, 0.0..=32.0, 1.0, px));
+                c.row(ui, &t!("set.style"), Some(&t!("set.style_desc")), |ui| {
+                    let was = cfg.style;
+                    segmented(ui, &mut cfg.style, &[(Style::Acrylic, t!("set.acrylic")), (Style::Glass, t!("set.glass"))]);
+                    // kính cần làm mờ phía sau mới trông như kính
+                    if was != cfg.style && cfg.style == Style::Glass {
+                        cfg.blur = true;
+                    }
+                });
                 c.row(ui, &t!("set.opacity"), None, |ui| slider(ui, &mut cfg.opacity, 0.2..=1.0, 0.01, |x| format!("{:.0}%", x * 100.0)));
                 c.row(ui, &t!("set.blur"), Some(&t!("set.blur_desc")), |ui| {
                     toggle(ui, &mut cfg.blur);
@@ -273,6 +287,9 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
             });
             });
         });
+    if glass {
+        crate::dock::popup_glass(ui.painter(), slot, fr.response.rect, 12.0, dark, cfg);
+    }
     cfg.clamp();
     close
 }

@@ -49,6 +49,10 @@ set:
   look: Giao diện
   icon_size: Cỡ icon
   radius: Bo góc
+  style: Kiểu nền
+  style_desc: Kính lỏng đẹp nhất khi bật làm mờ
+  acrylic: Acrylic
+  glass: Kính lỏng
   opacity: Độ đục của nền
   blur: Làm mờ phía sau
   theme: Màu

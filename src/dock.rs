@@ -9,7 +9,8 @@ use egui::{pos2, vec2, Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, Se
 use w11ui::icons::{self, Icon};
 use w11ui::{ctxmenu, tokens};
 
-use crate::config::Config;
+use crate::config::{Config, Style};
+use crate::glass::{self, Glass};
 use crate::start::{self, AppEntry, Power, Start};
 
 /// Một ô trên dock: một app (ghim hoặc đang chạy) cùng các cửa sổ của nó.
@@ -453,7 +454,7 @@ impl Dock {
         let sz = m.icon * start_scale * if spressed { 0.92 } else { 1.0 };
         let sc = pos2(start_cell.center().x, start_cell.center().y + m.icon / 2.0 - sz / 2.0);
         let sir = Rect::from_center_size(sc, vec2(sz, sz));
-        painter.add(plate_tile(ctx, sir, tex_px, &col));
+        painter.add(plate_tile(ctx, sir, tex_px, &col, cfg));
         start::paint_start(ctx, &painter, sir, tex_px, spressed);
         if sresp.clicked() {
             self.menu = None;
@@ -509,7 +510,7 @@ impl Dock {
             // chạm đất: bẹp xuống, bè ra một chút, đáy giữ nguyên
             let (sw, sh) = (isz * (1.0 + 0.08 * squash), isz * (1.0 - 0.1 * squash));
             let ir = Rect::from_min_size(pos2(c.x - sw / 2.0, c.y + isz / 2.0 - sh), vec2(sw, sh));
-            painter.add(plate_tile(ctx, ir, tex_px, &col));
+            painter.add(plate_tile(ctx, ir, tex_px, &col, cfg));
             paint_icon(ctx, &painter, ir, it.icon.as_deref(), &it.key, tex_px, dark);
             if pressed {
                 // bấm giữ: icon tối đi một chút
@@ -617,7 +618,7 @@ impl Dock {
                     [w] if !w.title.is_empty() && w.title != it.name => format!("{}\n{}", it.name, w.title),
                     _ => it.name.clone(),
                 };
-                tooltip(&painter, cells[i], bar.top() - m.lift(cfg), &text, dark, &col);
+                tooltip(&painter, cells[i], bar.top() - m.lift(cfg), &text, dark, &col, cfg);
             } else {
                 ctx.request_repaint_after(wait - (now - since));
             }
@@ -632,7 +633,7 @@ impl Dock {
             let since = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(Id::unique("tip_start"), || now));
             let wait = Duration::from_secs_f32(tokens::TOOLTIP_DELAY_S);
             if now - since >= wait {
-                tooltip(&painter, start_cell, bar.top() - m.lift(cfg), &t!("start.button"), dark, &col);
+                tooltip(&painter, start_cell, bar.top() - m.lift(cfg), &t!("start.button"), dark, &col, cfg);
             } else {
                 ctx.request_repaint_after(wait - (now - since));
             }
@@ -682,7 +683,7 @@ impl Dock {
         // ---- menu Start
         if self.start.open {
             let was_open = self.start.just_opened();
-            let rect = self.start.ui(ctx, pos2(start_cell.left() - m.pad, bar.top() - 10.0), screen, apps, &mut out.actions);
+            let rect = self.start.ui(ctx, pos2(start_cell.left() - m.pad, bar.top() - 10.0), screen, apps, cfg, &mut out.actions);
             if cfg.blur {
                 out.blur.push((rect, 12.0));
             }
@@ -808,11 +809,15 @@ pub fn paint_icon(ctx: &egui::Context, painter: &egui::Painter, r: Rect, icon: O
 /// bo góc r40/208) và to hơn nó 1 điểm mỗi bên. Icon có tấm nền như vậy che kín, chỉ lộ viền 1
 /// điểm; icon khác kiểu (tròn, hình tự do) đứng trên nền này nên vẫn cùng một bộ. Cỡ tấm nền lấy
 /// đúng như icon Start được vẽ (bỏ viền trong suốt, cân theo diện tích) nên theo sát mọi cỡ icon.
-pub fn plate_tile(ctx: &egui::Context, ir: Rect, tex_px: u32, col: &tokens::Colors) -> egui::epaint::RectShape {
+pub fn plate_tile(ctx: &egui::Context, ir: Rect, tex_px: u32, col: &tokens::Colors, cfg: &Config) -> egui::Shape {
     let plate = Rect::from_center_size(ir.center(), ir.size() * plate_scale(ctx, tex_px));
     let r = plate.expand(1.0);
     let radius = plate.width().min(plate.height()) * 40.0 / 208.0 + 1.0;
-    egui::epaint::RectShape::new(r, CornerRadius::same(radius.round() as u8), col.subtle_hover, Stroke::new(1.0, col.stroke_hairline), StrokeKind::Inside)
+    if cfg.style == Style::Glass {
+        let dark = ctx.global_style().visuals.dark_mode;
+        return glass::shape(r, radius, &Glass { dark, tint: if dark { 0.18 } else { 0.30 }, pointer: None, strength: 0.7 });
+    }
+    egui::Shape::Rect(egui::epaint::RectShape::new(r, CornerRadius::same(radius.round() as u8), col.subtle_hover, Stroke::new(1.0, col.stroke_hairline), StrokeKind::Inside))
 }
 
 /// Cỡ tấm nền icon Start so với ô icon (như `paint_uri` cân nó). Không icon nào vẽ to hơn cỡ này,
@@ -997,6 +1002,11 @@ pub fn paint_glass(painter: &egui::Painter, r: Rect, rad: f32, dark: bool, col: 
         let a = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
         if dark { Color32::from_rgba_unmultiplied(30, 30, 30, a) } else { Color32::from_rgba_unmultiplied(243, 243, 243, a) }
     };
+    if cfg.style == Style::Glass {
+        let pointer = painter.ctx().input(|i| i.pointer.hover_pos());
+        painter.add(glass::shape(r, rad, &Glass { dark, tint: cfg.opacity * 0.45, pointer, strength: 1.0 }));
+        return;
+    }
     let radius = CornerRadius::same(rad.round() as u8);
     painter.rect_filled(r, radius, tone(cfg.opacity));
     if cfg.blur && cfg.opacity < 0.98 {
@@ -1006,7 +1016,7 @@ pub fn paint_glass(painter: &egui::Painter, r: Rect, rad: f32, dark: bool, col: 
 }
 
 /// Tooltip trên ô `cell`, đáy cách mức `top` (đỉnh icon phóng to hết cỡ, hay đỉnh ô) 10 điểm.
-fn tooltip(painter: &egui::Painter, cell: Rect, top: f32, text: &str, dark: bool, col: &tokens::Colors) {
+fn tooltip(painter: &egui::Painter, cell: Rect, top: f32, text: &str, dark: bool, col: &tokens::Colors, cfg: &Config) {
     let font = FontId::proportional(tokens::TEXT_SMALL);
     let galley = painter.layout(text.to_string(), font, col.text_primary, 420.0);
     let size = galley.size() + vec2(16.0, 10.0);
@@ -1020,8 +1030,12 @@ fn tooltip(painter: &egui::Painter, cell: Rect, top: f32, text: &str, dark: bool
     }
     let radius = CornerRadius::same(tokens::RADIUS_MD as u8);
     painter.add(tokens::shadow_tooltip(dark).as_shape(r, radius));
-    let fill = if dark { Color32::from_gray(44) } else { Color32::from_gray(249) };
-    painter.rect(r, radius, fill, Stroke::new(1.0, col.stroke_hairline), StrokeKind::Inside);
+    if cfg.style == Style::Glass {
+        painter.add(glass::shape(r, tokens::RADIUS_MD, &Glass { dark, tint: popup_tint(cfg), pointer: None, strength: 0.8 }));
+    } else {
+        let fill = if dark { Color32::from_gray(44) } else { Color32::from_gray(249) };
+        painter.rect(r, radius, fill, Stroke::new(1.0, col.stroke_hairline), StrokeKind::Inside);
+    }
     painter.galley(r.min + vec2(8.0, 5.0), galley, col.text_primary);
 }
 
@@ -1142,4 +1156,18 @@ mod tests {
         // các ô dạt ra theo icon phóng to nhưng trôi mượt: chuột đi 1 điểm thì không ô nào nhảy cóc
         assert!(worst.0 < 3.0, "ô nhảy cóc: {worst:?}");
     }
+}
+
+/// Độ đục nền của khung nổi có chữ (menu Start, cài đặt, tooltip) kiểu kính: trong hơn khi có làm
+/// mờ phía sau, không thì gần đặc để chữ đọc được.
+pub fn popup_tint(cfg: &Config) -> f32 {
+    if cfg.blur { 0.72 } else { 0.90 }
+}
+
+/// Nền kính cho một khung nổi (bóng + mặt kính), đặt vào chỗ `slot` đã giữ trước nội dung.
+pub fn popup_glass(painter: &egui::Painter, slot: egui::layers::ShapeIdx, r: Rect, rad: f32, dark: bool, cfg: &Config) {
+    let shadow = tokens::shadow_flyout(dark).as_shape(r, CornerRadius::same(rad.round() as u8));
+    let pointer = painter.ctx().input(|i| i.pointer.hover_pos());
+    let g = glass::shape(r, rad, &Glass { dark, tint: popup_tint(cfg), pointer, strength: 0.8 });
+    painter.set(slot, egui::Shape::Vec(vec![shadow.into(), g]));
 }

@@ -14,6 +14,7 @@ mod apps;
 mod config;
 mod dock;
 mod gl;
+mod glass;
 mod ime;
 mod preview;
 mod settings;

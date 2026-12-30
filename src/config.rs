@@ -30,6 +30,8 @@ pub struct Config {
     pub opacity: f32,
     /// Làm mờ những gì nằm sau dock (nếu compositor hỗ trợ ext-background-effect).
     pub blur: bool,
+    /// Kiểu nền của dock và các khung nổi.
+    pub style: Style,
     /// Rê lên app đang chạy thì hiện ảnh các cửa sổ của nó.
     pub previews: bool,
     /// Cách báo icon đang được trỏ.
@@ -43,6 +45,16 @@ pub struct Config {
     /// Các màn hình đang có (tên cổng, mô tả), cho bảng cài đặt; không lưu.
     #[serde(skip)]
     pub screens: Vec<(String, String)>,
+}
+
+/// Kiểu nền.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Style {
+    /// Nền mờ đục kiểu Windows 11.
+    Acrylic,
+    /// Kính lỏng: trong hơn, ánh sáng ở mép, viền sáng, vầng sáng theo con trỏ.
+    Glass,
 }
 
 /// Hiệu ứng khi con trỏ ở trên một icon.
@@ -80,6 +92,7 @@ impl Default for Config {
             radius: 12.0,
             opacity: 0.72,
             blur: false,
+            style: Style::Acrylic,
             previews: true,
             hover: Hover::Both,
             start_divider: false,

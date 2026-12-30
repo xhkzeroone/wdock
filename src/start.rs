@@ -7,7 +7,8 @@ use egui::{pos2, vec2, Align2, Color32, CornerRadius, FontId, Id, Key, Pos2, Rec
 use w11ui::icons::Icon;
 use w11ui::{ctxmenu, tokens};
 
-use crate::dock::{paint_icon, plate_tile, Action};
+use crate::config::{Config, Style};
+use crate::dock::{paint_icon, plate_tile, popup_glass, Action};
 
 /// Một app trong menu Start.
 pub struct AppEntry {
@@ -127,7 +128,7 @@ impl Start {
     }
 
     /// Vẽ menu; `anchor` = góc dưới bên trái. Trả về ô của menu.
-    pub fn ui(&mut self, ctx: &egui::Context, anchor: Pos2, screen: Rect, apps: &[AppEntry], acts: &mut Vec<Action>) -> Rect {
+    pub fn ui(&mut self, ctx: &egui::Context, anchor: Pos2, screen: Rect, apps: &[AppEntry], cfg: &Config, acts: &mut Vec<Action>) -> Rect {
         let dark = ctx.global_style().visuals.dark_mode;
         let col = tokens::colors(&ctx.global_style().visuals);
         let q = fold(self.query.trim());
@@ -148,12 +149,18 @@ impl Start {
             .show(ctx, |ui| {
                 let radius = CornerRadius::same(12);
                 let fill = if dark { Color32::from_rgba_unmultiplied(36, 36, 36, 246) } else { Color32::from_rgba_unmultiplied(242, 242, 242, 248) };
-                egui::Frame::new()
+                let glass = cfg.style == Style::Glass;
+                let slot = ui.painter().add(egui::Shape::Noop);
+                let mut frame = egui::Frame::new()
                     .fill(fill)
                     .stroke(Stroke::new(1.0, col.stroke_hairline))
                     .corner_radius(radius)
                     .shadow(tokens::shadow_flyout(dark))
-                    .inner_margin(egui::Margin { left: 24, right: 24, top: 24, bottom: 0 })
+                    .inner_margin(egui::Margin { left: 24, right: 24, top: 24, bottom: 0 });
+                if glass {
+                    frame = frame.fill(Color32::TRANSPARENT).stroke(Stroke::NONE).shadow(egui::Shadow::NONE);
+                }
+                let fr = frame
                     .show(ui, |ui| {
                         ui.set_width(W - 48.0);
                         ui.set_height(H - 24.0);
@@ -243,7 +250,7 @@ impl Start {
                                         let isz = 36.0 * (1.0 + 0.08 * hov) * if down { 0.92 } else { 1.0 };
                                         let ir = Rect::from_center_size(pos2(rect.center().x, rect.top() + 28.0 - 2.0 * hov), vec2(isz, isz));
                                         // khung như trên dock: icon đủ kiểu đứng trên cùng một nền
-                                        p.add(plate_tile(ctx, ir, tex_px, &col));
+                                        p.add(plate_tile(ctx, ir, tex_px, &col, cfg));
                                         paint_icon(ctx, p, ir, a.icon.as_deref(), &a.id, tex_px, dark);
                                         let font = FontId::proportional(tokens::TEXT_CAPTION);
                                         let mut job = egui::text::LayoutJob::simple(a.name.clone(), font, col.text_primary, rect.width() - 8.0);
@@ -327,6 +334,9 @@ impl Start {
                             }
                         }
                     });
+                if glass {
+                    popup_glass(ui.painter(), slot, fr.response.rect, 12.0, dark, cfg);
+                }
             });
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             if self.power_menu {
