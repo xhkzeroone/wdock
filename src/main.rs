@@ -688,8 +688,8 @@ struct DbusDock {
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
-/// `io.github.xhkzeroone.wdock` /Dock: `ToggleStart` mở / đóng menu Start. KWin gọi nó khi bấm
-/// riêng phím Meta (kwinrc, [ModifierOnlyShortcuts]); compositor khác: `wdock --toggle-start`.
+/// `io.github.xhkzeroone.wdock` /Dock: `ToggleStart` mở / đóng menu Start, qua `wdock --toggle-start`
+/// (Plasma: phím tắt lệnh gán riêng phím Meta, do install.sh tạo; compositor khác: tự gán phím).
 #[zbus::interface(name = "io.github.xhkzeroone.wdock.Dock")]
 impl DbusDock {
     fn toggle_start(&self) {
@@ -703,6 +703,13 @@ fn dbus_service(tx: std::sync::mpsc::Sender<Remote>, wake: impl Fn() + Send + Sy
         .name(DBUS_NAME)?
         .serve_at("/Dock", DbusDock { tx, wake: Box::new(wake) })?
         .build()
+}
+
+/// Đã có dock chính đang chạy (giữ tên D-Bus) chưa: chỉ chạy một bản.
+fn already_running() -> bool {
+    let Ok(c) = zbus::blocking::Connection::session() else { return false };
+    let Ok(p) = zbus::blocking::fdo::DBusProxy::new(&c) else { return false };
+    zbus::names::BusName::try_from(DBUS_NAME).ok().and_then(|n| p.name_has_owner(n).ok()).unwrap_or(false)
 }
 
 /// `wdock --toggle-start`: bảo dock đang chạy mở / đóng menu Start.
@@ -730,6 +737,11 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--help" || a == "-h") {
         println!("wdock: Windows 11 style dock for Wayland\n\nConfig: {}\nEnvironment: APP_LANG=en|vi", config::path().display());
+        return;
+    }
+
+    if !std::env::args().any(|a| a == "--child") && already_running() {
+        eprintln!("wdock: dock đã chạy rồi");
         return;
     }
 
@@ -806,6 +818,14 @@ fn main() {
         let w = waker.clone();
         match if child { Err(zbus::Error::Failure("child".into())) } else { dbus_service(remote_tx, move || w.wake_at(Instant::now())) } {
             Ok(c) => Some(c),
+            // bản khác vừa giành tên (chạy cùng lúc): nhường nó, dọn dock con của mình
+            Err(zbus::Error::NameTaken) => {
+                eprintln!("wdock: dock đã chạy rồi");
+                for c in &mut children {
+                    let _ = c.kill();
+                }
+                std::process::exit(0);
+            }
             Err(e) => {
                 eprintln!("wdock: D-Bus: {e}");
                 None

@@ -62,19 +62,16 @@ Right click the bar → **Dock settings**. Changes apply live and are saved when
 git clone --recursive https://github.com/xhkzeroone/wdock.git   # w11ui is a submodule
 cd wdock
 cargo run --release
-./install.sh          # ~/.local/bin/wdock + autostart with the session
+./install.sh          # ~/.local/bin/wdock + autostart, restarts a running dock with the new build
 ```
 
 ## Start menu and the Super key
 
 `wdock --toggle-start` (or the D-Bus method `io.github.xhkzeroone.wdock.Dock.ToggleStart` on
-`/Dock`) opens and closes the Start menu. On KDE Plasma `install.sh` binds the Meta key alone to it
-(`kwinrc`, `[ModifierOnlyShortcuts]`); to give Meta back to Plasma's launcher:
-
-```sh
-kwriteconfig6 --file kwinrc --group ModifierOnlyShortcuts --key Meta --delete
-dbus-send --session --type=method_call --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure
-```
+`/Dock`) opens and closes the Start menu. On KDE Plasma `install.sh` moves the Meta key alone from
+Plasma's launcher (which keeps Alt+F1) to a command shortcut running `wdock --toggle-start`
+(`~/.local/share/applications/wdock-toggle-start.desktop`). To give Meta back to Plasma's launcher,
+open System Settings → Shortcuts and set Meta on *Activate Application Launcher* again.
 
 On Sway, Hyprland and others bind a key to `wdock --toggle-start`.
 
