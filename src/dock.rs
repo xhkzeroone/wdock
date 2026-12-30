@@ -159,7 +159,7 @@ impl Spring {
     }
 }
 /// Nảy tối đa chừng này nếu app không mở cửa sổ nào.
-const LAUNCH_ANIM: Duration = Duration::from_secs(10);
+const LAUNCH_ANIM: Duration = Duration::from_secs(6);
 /// Một lần nảy (giây).
 const HOP: f32 = 0.62;
 
@@ -273,8 +273,9 @@ impl Dock {
             let n = items.iter().find(|i| i.app.as_deref() == Some(app)).map_or(0, |i| i.windows.len());
             let base = *l.base.get_or_insert(n);
             let t = (now - l.at).as_secs_f32();
-            // có cửa sổ mới (hoặc hết giờ): nảy nốt lần đang dở, ít nhất 2 lần
-            if l.end.is_none() && (n > base || now - l.at >= LAUNCH_ANIM) {
+            // có cửa sổ mới (hoặc hết giờ): nảy nốt lần đang dở, ít nhất 2 lần. App đã có cửa sổ
+            // thì chỉ nảy 2 lần: nó hay mở tab mới trong cửa sổ cũ, không có cửa sổ mới để chờ
+            if l.end.is_none() && (n > base || base > 0 || now - l.at >= LAUNCH_ANIM) {
                 l.end = Some(((t / HOP).ceil().max(2.0)) * HOP);
             }
         }

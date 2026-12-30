@@ -19,7 +19,13 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
     zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
 };
 
+use std::time::{Duration, Instant};
+
 use crate::{State, Ud};
+
+/// Cửa sổ mới chờ chừng này rồi mới lên dock: KWin báo cửa sổ cha (của dialog) sau khi đã báo
+/// cửa sổ, nên không chờ thì dialog hiện nút riêng một nhịp rồi mới ẩn.
+const SETTLE: Duration = Duration::from_millis(200);
 
 // cờ trạng thái của org_kde_plasma_window_management.state
 const P_ACTIVE: u32 = 0x1;
@@ -53,8 +59,13 @@ pub struct Win {
     pub minimized: bool,
     pub attention: bool,
     skip: bool,
+    /// Cửa sổ cha (dialog của một app, vd. hộp Open / Save): như Windows, dialog không có nút riêng
+    /// trên dock mà thuộc về nút của app cha.
+    parent: Option<wayland_client::backend::ObjectId>,
     /// Đã nhận đủ trạng thái ban đầu (trước đó app_id có thể còn rỗng).
     ready: bool,
+    /// Lúc nhận đủ trạng thái ban đầu (để chờ `SETTLE`).
+    ready_at: Option<Instant>,
     /// Ô của cửa sổ trên dock đã báo cho compositor (để thu nhỏ bay về đúng icon).
     rect_sent: Option<[i32; 4]>,
 }
@@ -73,6 +84,8 @@ pub struct Windows {
     recent: Vec<u64>,
     /// Có thay đổi từ lần vẽ trước.
     pub changed: bool,
+    /// Lần gọi `settled` trước.
+    settle_checked: Option<Instant>,
     plasma: Option<OrgKdePlasmaWindowManagement>,
     wlr: Option<ZwlrForeignToplevelManagerV1>,
 }
@@ -104,6 +117,30 @@ impl Windows {
         }
     }
 
+    /// Các cửa sổ có ô trên dock: đã sẵn sàng, không "bỏ qua thanh tác vụ", và không phải cửa sổ
+    /// con của một cửa sổ đang có trên dock (cha đã đóng hay bị ẩn thì cửa sổ con tự hiện).
+    pub fn on_dock(&self) -> impl Iterator<Item = &Win> {
+        let now = Instant::now();
+        self.list.iter().filter(move |w| w.visible() && w.ready_at.is_some_and(|t| now >= t + SETTLE) && !self.parent_shown(w))
+    }
+
+    /// Có cửa sổ vừa hết chờ `SETTLE` kể từ lần gọi trước (dock cần vẽ lại).
+    pub fn settled(&mut self, now: Instant) -> bool {
+        let since = self.settle_checked.replace(now);
+        self.list.iter().filter_map(|w| w.ready_at.map(|t| t + SETTLE)).any(|t| t <= now && since.is_none_or(|s| t > s))
+    }
+
+    /// Lúc cửa sổ mới sớm nhất hết chờ `SETTLE` (để vẽ lại dock khi đó).
+    pub fn settle_at(&self) -> Option<Instant> {
+        let now = Instant::now();
+        self.list.iter().filter_map(|w| w.ready_at.map(|t| t + SETTLE)).filter(|t| *t > now).min()
+    }
+
+    fn parent_shown(&self, w: &Win) -> bool {
+        let Some(p) = &w.parent else { return false };
+        self.list.iter().any(|x| &x.handle.id() == p && x.key != w.key && x.visible())
+    }
+
     fn by_id(&mut self, id: &wayland_client::backend::ObjectId) -> Option<&mut Win> {
         self.list.iter_mut().find(|w| &w.handle.id() == id)
     }
@@ -120,7 +157,9 @@ impl Windows {
             minimized: false,
             attention: false,
             skip: false,
+            parent: None,
             ready: false,
+            ready_at: None,
             rect_sent: None,
         });
     }
@@ -247,9 +286,15 @@ impl Dispatch2<OrgKdePlasmaWindow, State> for Ud {
                     w.skip = flags & P_SKIP_TASKBAR != 0;
                 }
             }
+            E::ParentWindow { parent } => {
+                if let Some(w) = ws.by_id(&id) {
+                    w.parent = parent.map(|p| p.id());
+                }
+            }
             E::InitialState => {
                 if let Some(w) = ws.by_id(&id) {
                     w.ready = true;
+                    w.ready_at.get_or_insert_with(Instant::now);
                 }
             }
             E::Unmapped => {
@@ -303,9 +348,15 @@ impl Dispatch2<ZwlrForeignToplevelHandleV1, State> for Ud {
                     w.minimized = flags.contains(&1);
                 }
             }
+            E::Parent { parent } => {
+                if let Some(w) = ws.by_id(&id) {
+                    w.parent = parent.map(|p| p.id());
+                }
+            }
             E::Done => {
                 if let Some(w) = ws.by_id(&id) {
                     w.ready = true;
+                    w.ready_at.get_or_insert_with(Instant::now);
                 }
             }
             E::Closed => {

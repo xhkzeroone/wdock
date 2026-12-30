@@ -237,9 +237,7 @@ impl State {
         }
         let wins: Vec<(u64, String, String, bool, bool, bool)> = self
             .windows
-            .list
-            .iter()
-            .filter(|w| w.visible())
+            .on_dock()
             .map(|w| (w.key, w.app_id.clone(), w.title.clone(), w.active, w.minimized, w.attention))
             .collect();
         for (key, app_id, title, active, minimized, attention) in wins {
@@ -652,7 +650,7 @@ impl State {
         let mut want = frame.preview.clone();
         // WDOCK_PREVIEW_TEST=1: xin ảnh của mọi cửa sổ (để thử đường KWin → PipeWire)
         if std::env::var_os("WDOCK_PREVIEW_TEST").is_some() {
-            want.extend(self.windows.list.iter().filter(|w| w.visible()).map(|w| w.key));
+            want.extend(self.windows.on_dock().map(|w| w.key));
             if !self.thumbs.is_empty() {
                 eprintln!("wdock: có {} ảnh xem trước", self.thumbs.len());
             }
@@ -908,7 +906,14 @@ fn main() {
             }
             st.dirty = true;
         }
-        let (due, next) = st.waker.take_due(now);
+        let (due, mut next) = st.waker.take_due(now);
+        // cửa sổ mới vừa hết chờ (xem windows::SETTLE): vẽ lại để nó lên dock
+        if let Some(t) = st.windows.settle_at() {
+            next = Some(next.map_or(t, |n| n.min(t)));
+        }
+        if st.windows.settled(now) {
+            st.dirty = true;
+        }
         if due || std::mem::take(&mut st.windows.changed) {
             st.dirty = true;
         }
