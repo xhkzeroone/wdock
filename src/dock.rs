@@ -90,7 +90,7 @@ pub struct Dock {
     menu: Option<Menu>,
     menu_opened: Option<Instant>,
     /// Lúc bấm chạy app, để icon nhún tới khi cửa sổ hiện (hoặc hết giờ).
-    launching: HashMap<String, Instant>,
+    launching: HashMap<String, Launch>,
     /// Lúc con trỏ rời dock (cho tự ẩn).
     left_at: Option<Instant>,
     /// Ô app ghim đang được kéo.
@@ -158,7 +158,31 @@ impl Spring {
         true
     }
 }
-const LAUNCH_ANIM: Duration = Duration::from_secs(5);
+/// Nảy tối đa chừng này nếu app không mở cửa sổ nào.
+const LAUNCH_ANIM: Duration = Duration::from_secs(10);
+/// Một lần nảy (giây).
+const HOP: f32 = 0.62;
+
+/// App đang mở: icon nảy (kiểu macOS) tới khi app có thêm cửa sổ.
+struct Launch {
+    at: Instant,
+    /// Số cửa sổ của app lúc bấm mở (None = chưa biết, ghi ở khung đầu).
+    base: Option<usize>,
+    /// Đã xong (có cửa sổ / hết giờ): nảy nốt lần đang dở rồi dừng, tại thời điểm này (giây).
+    end: Option<f32>,
+}
+
+impl Launch {
+    /// Độ cao nảy (0..1) và độ bẹp khi chạm đất (0..1) tại `t` giây.
+    fn hop(t: f32) -> (f32, f32) {
+        let u = (t / HOP).fract();
+        // parabol: lên nhanh chậm dần, rơi nhanh dần (như có trọng lực)
+        let h = 4.0 * u * (1.0 - u);
+        // chạm đất: bẹp nhẹ trong 8% đầu / cuối mỗi lần nảy
+        let squash = if u < 0.08 { 1.0 - u / 0.08 } else if u > 0.92 { (u - 0.92) / 0.08 } else { 0.0 };
+        (h, squash)
+    }
+}
 const HIDE_DELAY: Duration = Duration::from_millis(600);
 
 /// Số đo suy ra từ cấu hình.
@@ -204,7 +228,12 @@ impl Dock {
     }
 
     pub fn launched(&mut self, app: &str) {
-        self.launching.insert(app.to_string(), Instant::now());
+        self.launching.insert(app.to_string(), Launch { at: Instant::now(), base: None, end: None });
+    }
+
+    /// Các app đang mở (để dock có ô cho app chưa ghim, mở từ menu Start).
+    pub fn launching(&self) -> impl Iterator<Item = &str> {
+        self.launching.keys().map(|s| s.as_str())
     }
 
     pub fn ui(
@@ -231,7 +260,16 @@ impl Dock {
         let dark = ctx.global_style().visuals.dark_mode;
         let col = tokens::colors(&ctx.global_style().visuals);
         let now = Instant::now();
-        self.launching.retain(|app, t| now - *t < LAUNCH_ANIM && !items.iter().any(|i| i.app.as_deref() == Some(app) && !i.windows.is_empty()));
+        for (app, l) in self.launching.iter_mut() {
+            let n = items.iter().find(|i| i.app.as_deref() == Some(app)).map_or(0, |i| i.windows.len());
+            let base = *l.base.get_or_insert(n);
+            let t = (now - l.at).as_secs_f32();
+            // có cửa sổ mới (hoặc hết giờ): nảy nốt lần đang dở, ít nhất 2 lần
+            if l.end.is_none() && (n > base || now - l.at >= LAUNCH_ANIM) {
+                l.end = Some(((t / HOP).ceil().max(2.0)) * HOP);
+            }
+        }
+        self.launching.retain(|_, l| l.end.is_none_or(|e| (now - l.at).as_secs_f32() < e));
         if !self.launching.is_empty() {
             ctx.request_repaint();
         }
@@ -423,16 +461,20 @@ impl Dock {
             // đáy icon giữ nguyên, phần to thêm mọc lên trên
             // icon ở đúng giữa thanh (gạch báo nằm trong khoảng trống bên dưới, không đẩy icon lên)
             let mut c = pos2(r.center().x, r.center().y + m.icon / 2.0 - isz / 2.0);
-            if let Some(t0) = it.app.as_ref().and_then(|a| self.launching.get(a)) {
-                let t = (now - *t0).as_secs_f32();
-                c.y -= (t * 7.0).sin().abs() * m.icon * 0.22 * (1.0 - t / LAUNCH_ANIM.as_secs_f32());
+            let mut squash = 0.0;
+            if let Some(l) = it.app.as_ref().and_then(|a| self.launching.get(a)) {
+                let (h, s) = Launch::hop((now - l.at).as_secs_f32());
+                c.y -= h * m.icon * 0.5;
+                squash = s;
             }
             if self.drag == Some(i) {
                 if let Some(p) = pointer {
                     c.x = p.x;
                 }
             }
-            let ir = Rect::from_center_size(c, vec2(isz, isz));
+            // chạm đất: bẹp xuống, bè ra một chút, đáy giữ nguyên
+            let (sw, sh) = (isz * (1.0 + 0.08 * squash), isz * (1.0 - 0.1 * squash));
+            let ir = Rect::from_min_size(pos2(c.x - sw / 2.0, c.y + isz / 2.0 - sh), vec2(sw, sh));
             paint_icon(ctx, &painter, ir, it.icon.as_deref(), &it.key, tex_px, dark);
             if pressed {
                 // bấm giữ: icon tối đi một chút
@@ -723,8 +765,9 @@ pub fn paint_icon(ctx: &egui::Context, painter: &egui::Painter, r: Rect, icon: O
                 let (uv, coverage) = trim_of(ctx, &uri, hint);
                 let s = texture.size * uv.size();
                 let f = (0.80 / coverage.max(0.05)).sqrt().clamp(0.90, 1.06);
-                let k = (r.width() * f / s.x).min(r.height() * f / s.y);
-                let ir = Rect::from_center_size(r.center(), s * k);
+                // ô vuông thì giữ tỉ lệ ảnh; ô bị bẹp (icon nảy chạm đất) thì ảnh bẹp theo
+                let m = s.x.max(s.y);
+                let ir = Rect::from_center_size(r.center(), vec2(s.x * r.width() * f / m, s.y * r.height() * f / m));
                 painter.image(texture.id, ir, uv, Color32::WHITE);
                 return;
             }

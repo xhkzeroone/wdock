@@ -24,18 +24,30 @@ impl Card {
             ui.painter().line_segment([pos2(r.left() - 14.0, y), pos2(r.right() + 14.0, y)], Stroke::new(1.0, col.stroke_divider));
         }
         self.rows += 1;
-        ui.horizontal(|ui| {
-            ui.set_min_height(if desc.is_some() { ROW_H + 8.0 } else { ROW_H });
-            ui.vertical(|ui| {
-                ui.add_space(if desc.is_some() { 8.0 } else { 13.0 });
-                ui.label(RichText::new(label).color(col.text_primary));
-                if let Some(d) = desc {
-                    ui.add_space(-2.0);
-                    ui.label(RichText::new(d).color(col.text_secondary).size(tokens::TEXT_CAPTION));
-                }
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
-        });
+        // Chữ bên trái tự xuống dòng trong phần còn lại sau điều khiển (bề ngang điều khiển nhớ
+        // từ khung trước); chữ và điều khiển cùng canh giữa theo chiều cao của dòng.
+        let total = ui.available_width();
+        let id = egui::Id::unique(("wdock-ctrl-w", label));
+        let ctrl_w: f32 = ui.ctx().data(|d| d.get_temp(id)).unwrap_or(200.0);
+        let text_w = (total - ctrl_w - 16.0).max(80.0);
+        let p = ui.painter();
+        let lg = p.layout(label.to_string(), FontId::proportional(tokens::TEXT_BODY), col.text_primary, text_w);
+        let dg = desc.map(|d| p.layout(d.to_string(), FontId::proportional(tokens::TEXT_CAPTION), col.text_secondary, text_w));
+        let text_h = lg.size().y + dg.as_ref().map_or(0.0, |g| g.size().y + 1.0);
+        let (row, _) = ui.allocate_exact_size(vec2(total, (text_h + 18.0).max(ROW_H)), Sense::hover());
+        let mut y = row.center().y - text_h / 2.0;
+        let lh = lg.size().y;
+        ui.painter().galley(pos2(row.left(), y), lg, col.text_primary);
+        y += lh + 1.0;
+        if let Some(g) = dg {
+            ui.painter().galley(pos2(row.left(), y), g, col.text_secondary);
+        }
+        let r = ui.scope_builder(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)), add);
+        let used = r.response.rect.width();
+        if (used - ctrl_w).abs() > 0.5 {
+            ui.ctx().data_mut(|d| d.insert_temp(id, used));
+            ui.ctx().request_repaint();
+        }
     }
 }
 

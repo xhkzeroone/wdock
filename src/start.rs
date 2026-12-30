@@ -32,6 +32,18 @@ pub struct Start {
     query: String,
     opened_at: Option<Instant>,
     power_menu: bool,
+    /// Chữ cái vừa chọn trên thanh chữ cái: app được nhảy tới, lúc chọn, còn phải cuộn tới không.
+    jump: Option<(String, Instant, bool)>,
+    /// Chữ đang được trỏ trên thanh chữ cái (để chỉ nhảy khi đổi chữ).
+    hover_letter: Option<char>,
+}
+
+/// Nhóm chữ cái của một app: chữ đầu của tên đã bỏ dấu (A–Z), còn lại là '#'.
+fn letter(name: &str) -> char {
+    match fold(name).chars().next() {
+        Some(c) if c.is_ascii_alphabetic() => c.to_ascii_uppercase(),
+        _ => '#',
+    }
 }
 
 const W: f32 = 640.0;
@@ -92,7 +104,7 @@ fn user_name() -> String {
 
 impl Start {
     pub fn new() -> Start {
-        Start { open: false, query: String::new(), opened_at: None, power_menu: false }
+        Start { open: false, query: String::new(), opened_at: None, power_menu: false, jump: None, hover_letter: None }
     }
 
     pub fn toggle(&mut self) {
@@ -101,6 +113,7 @@ impl Start {
             self.query.clear();
             self.opened_at = Some(Instant::now());
             self.power_menu = false;
+            self.jump = None;
         }
     }
 
@@ -115,7 +128,12 @@ impl Start {
         let col = tokens::colors(&ctx.global_style().visuals);
         let q = fold(self.query.trim());
         let mut list: Vec<(u8, &AppEntry)> = apps.iter().filter_map(|a| if q.is_empty() { Some((0, a)) } else { score(a, &q).map(|s| (s, a)) }).collect();
-        list.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
+        // xếp theo tên đã bỏ dấu: "Điện thoại" nằm cùng nhóm D, không bị đẩy xuống cuối
+        list.sort_by_cached_key(|(sc, a)| (*sc, fold(&a.name)));
+        if !q.is_empty() {
+            self.jump = None;
+        }
+        let jumped = self.jump.as_ref().map(|(id, _, _)| id.clone());
         let mut close = false;
 
         let area = egui::Area::new(Id::unique("start"))
@@ -149,7 +167,9 @@ impl Start {
                             r.request_focus();
                         }
                         if ui.input(|i| i.key_pressed(Key::Enter)) {
-                            if let Some((_, a)) = list.first() {
+                            // đã nhảy tới chữ cái: mở app đang được đánh dấu
+                            let pick = jumped.as_ref().and_then(|id| list.iter().find(|(_, a)| &a.id == id)).or(list.first());
+                            if let Some((_, a)) = pick {
                                 acts.push(Action::Launch(a.id.clone()));
                                 close = true;
                             }
@@ -160,6 +180,29 @@ impl Start {
                         ui.add_space(8.0);
 
                         let grid_h = ui.available_height() - 64.0;
+                        // thanh chữ cái bên phải (khi không tìm kiếm)
+                        let strip_w = if q.is_empty() { 22.0 } else { 0.0 };
+                        let grid_rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width() - strip_w, grid_h));
+                        if q.is_empty() {
+                            let strip = Rect::from_min_max(pos2(grid_rect.right() + 4.0, grid_rect.top()), pos2(grid_rect.right() + strip_w, grid_rect.bottom()));
+                            let (clicked, hovered) = alphabet(ui, strip, &list, &col);
+                            if hovered.is_none() {
+                                self.hover_letter = None;
+                            }
+                            // rê tới chữ nào nhảy tới đó (chỉ khi đổi chữ, không cuộn lại mỗi khung)
+                            if let Some((id, c)) = hovered.filter(|(_, c)| self.hover_letter != Some(*c)) {
+                                self.hover_letter = Some(c);
+                                if self.jump.as_ref().is_none_or(|(j, _, _)| *j != id) {
+                                    self.jump = Some((id, Instant::now(), true));
+                                }
+                            }
+                            if let Some((id, _)) = clicked {
+                                self.jump = Some((id, Instant::now(), true));
+                            }
+                        }
+                        {
+                        let mut grid_ui = ui.new_child(egui::UiBuilder::new().max_rect(grid_rect).layout(egui::Layout::top_down(egui::Align::Min)));
+                        let ui = &mut grid_ui;
                         egui::ScrollArea::vertical().max_height(grid_h).auto_shrink([false, false]).show(ui, |ui| {
                             if list.is_empty() {
                                 ui.add_space(24.0);
@@ -173,10 +216,28 @@ impl Start {
                                     for (_, a) in row {
                                         let (rect, resp) = ui.allocate_exact_size(tile, Sense::click());
                                         let p = ui.painter();
-                                        if resp.hovered() {
-                                            p.rect_filled(rect.shrink(2.0), CornerRadius::same(6), col.subtle_hover);
+                                        // trỏ vào: nền hiện dần, icon nhích lên và to nhẹ; bấm giữ: icon lún xuống
+                                        let hov = ctx.animate_bool_with_time(Id::unique(("start-tile", &a.id)), resp.hovered(), 0.12);
+                                        let down = resp.is_pointer_button_down_on();
+                                        if hov > 0.0 {
+                                            let fill = if down { col.subtle_pressed } else { col.subtle_hover };
+                                            p.rect_filled(rect.shrink(2.0), CornerRadius::same(6), fill.gamma_multiply(hov));
                                         }
-                                        let ir = Rect::from_center_size(pos2(rect.center().x, rect.top() + 28.0), vec2(36.0, 36.0));
+                                        if let Some((id, at, scroll)) = &mut self.jump {
+                                            if *id == a.id {
+                                                if std::mem::take(scroll) {
+                                                    ui.scroll_to_rect(rect, Some(egui::Align::TOP));
+                                                }
+                                                // đánh dấu app vừa nhảy tới: nền nhấn nhạt + viền màu nhấn
+                                                let fade = (1.0 - at.elapsed().as_secs_f32() / 2.5).max(0.35);
+                                                p.rect(rect.shrink(2.0), CornerRadius::same(6), col.accent.gamma_multiply(0.12 * fade), Stroke::new(1.5, col.accent.gamma_multiply(fade)), egui::StrokeKind::Inside);
+                                                if fade > 0.35 {
+                                                    ctx.request_repaint();
+                                                }
+                                            }
+                                        }
+                                        let isz = 36.0 * (1.0 + 0.08 * hov) * if down { 0.92 } else { 1.0 };
+                                        let ir = Rect::from_center_size(pos2(rect.center().x, rect.top() + 28.0 - 2.0 * hov), vec2(isz, isz));
                                         paint_icon(ctx, p, ir, a.icon.as_deref(), &a.id, tex_px, dark);
                                         let font = FontId::proportional(tokens::TEXT_CAPTION);
                                         let mut job = egui::text::LayoutJob::simple(a.name.clone(), font, col.text_primary, rect.width() - 8.0);
@@ -206,6 +267,7 @@ impl Start {
                             }
                         });
 
+                        }
                         // thanh dưới: người dùng + nút nguồn
                         let bottom = Rect::from_min_max(pos2(ui.min_rect().left() - 24.0, ui.max_rect().bottom() - 60.0), pos2(ui.max_rect().right() + 24.0, ui.max_rect().bottom()));
                         let p = ui.painter();
@@ -218,8 +280,10 @@ impl Start {
                         p.text(pos2(av.right() + 12.0, av.center().y), Align2::LEFT_CENTER, user_name(), FontId::proportional(tokens::TEXT_BODY), col.text_primary);
                         let pb = Rect::from_center_size(pos2(bottom.right() - 48.0, bottom.center().y), vec2(36.0, 36.0));
                         let presp = ui.interact(pb, Id::unique("power"), Sense::click());
-                        if presp.hovered() || self.power_menu {
-                            ui.painter().rect_filled(pb, CornerRadius::same(6), col.subtle_hover);
+                        let ph = ctx.animate_bool_with_time(Id::unique("power-hover"), presp.hovered() || self.power_menu, 0.12);
+                        if ph > 0.0 {
+                            let fill = if presp.is_pointer_button_down_on() { col.subtle_pressed } else { col.subtle_hover };
+                            ui.painter().rect_filled(pb, CornerRadius::same(6), fill.gamma_multiply(ph));
                         }
                         paint_power(ui.painter(), pb.shrink(10.0), col.text_primary);
                         if presp.clicked() {
@@ -329,6 +393,53 @@ pub fn paint_start(p: &egui::Painter, r: Rect, accent: Color32, pressed: bool) {
             p.circle_filled(c, dot, Color32::from_white_alpha(if pressed { 220 } else { 245 }));
         }
     }
+}
+
+/// Thanh chữ cái # A–Z dọc theo `strip`: chữ có app thì đậm và bấm được. Trả app đầu tiên của
+/// chữ vừa bấm.
+/// Trả (chữ vừa bấm, chữ đang trỏ): mỗi cái kèm app đầu tiên của nó. Trỏ vào chữ không có app
+/// thì lấy app đầu tiên của nhóm sau nó (rê dọc thanh thì lưới chạy theo liền mạch).
+fn alphabet(ui: &mut egui::Ui, strip: Rect, list: &[(u8, &AppEntry)], col: &tokens::Colors) -> (Option<(String, char)>, Option<(String, char)>) {
+    let letters: Vec<char> = std::iter::once('#').chain('A'..='Z').collect();
+    let h = strip.height() / letters.len() as f32;
+    let mut out = None;
+    let mut hovered = None;
+    let pointer = ui.ctx().pointer_hover_pos().filter(|p| strip.expand2(vec2(6.0, 0.0)).contains(*p));
+    for (i, &c) in letters.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(strip.left(), strip.top() + i as f32 * h), vec2(strip.width(), h));
+        let first = list.iter().find(|(_, a)| letter(&a.name) == c).map(|(_, a)| a.id.clone());
+        let resp = ui.interact(r, Id::unique(("start-letter", c)), if first.is_some() { Sense::click() } else { Sense::hover() });
+        let on = first.is_some();
+        // kính lúp: chữ gần con trỏ to dần (chuông Gauss), mượt theo thời gian
+        let near = pointer.map_or(0.0, |p| {
+            let d = (p.y - r.center().y) / (h * 1.6);
+            (-0.5 * d * d).exp()
+        });
+        let grow = ui.ctx().animate_value_with_time(Id::unique(("start-letter-grow", c)), near, 0.08);
+        let hov = ui.ctx().animate_bool_with_time(Id::unique(("start-letter-hov", c)), on && resp.hovered(), 0.1);
+        if hov > 0.0 {
+            let pill = Rect::from_center_size(r.center(), vec2(strip.width(), h.max(16.0)));
+            ui.painter().rect_filled(pill, CornerRadius::same(5), col.accent.gamma_multiply(0.16 * hov));
+        }
+        let color = if !on {
+            col.text_disabled
+        } else {
+            col.text_primary.lerp_to_gamma(col.accent, hov)
+        };
+        let size = 11.5 * (1.0 + 0.45 * grow * if on { 1.0 } else { 0.5 });
+        let font = if on { FontId::new(size, w11ui::style::bold()) } else { FontId::proportional(size) };
+        ui.painter().text(r.center() - vec2(4.0 * grow, 0.0), Align2::CENTER_CENTER, c, font, color);
+        if resp.hovered() {
+            let target = first.clone().or_else(|| list.iter().find(|(_, a)| letter(&a.name) > c).map(|(_, a)| a.id.clone()));
+            hovered = target.map(|id| (id, c));
+        }
+        if resp.clicked() {
+            if let Some(id) = first {
+                out = Some((id, c));
+            }
+        }
+    }
+    (out, hovered)
 }
 
 /// Đường viền ô vuông bo góc (các điểm theo chiều kim đồng hồ), `segs` đoạn mỗi góc.

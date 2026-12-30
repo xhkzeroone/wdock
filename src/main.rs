@@ -259,6 +259,16 @@ impl State {
             };
             items.push(Item { key: gkey, app, name, icon, pinned: false, windows: vec![info] });
         }
+        // app vừa mở (từ menu Start) chưa ghim, chưa có cửa sổ: tạm có ô để icon nảy
+        let pending: Vec<String> = self.dock.launching().map(str::to_string).collect();
+        for id in pending {
+            if items.iter().any(|i| i.app.as_deref() == Some(id.as_str())) {
+                continue;
+            }
+            if let Some(a) = self.apps.get(&id) {
+                items.push(Item { key: id.clone(), app: Some(id.clone()), name: a.name.clone(), icon: a.icon.clone(), pinned: false, windows: vec![] });
+            }
+        }
         items
     }
 
