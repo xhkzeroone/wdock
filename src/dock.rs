@@ -818,11 +818,18 @@ pub fn plate_tile(ctx: &egui::Context, ir: Rect, tex_px: u32, col: &tokens::Colo
 /// Cỡ tấm nền icon Start so với ô icon (như `paint_uri` cân nó). Không icon nào vẽ to hơn cỡ này,
 /// để icon hình tròn hay hình tự do (độ phủ thấp, được phóng to) không lẹm ra ngoài khung.
 fn plate_scale(ctx: &egui::Context, tex_px: u32) -> f32 {
+    (0.80 / plate_coverage(ctx, tex_px).max(0.05)).sqrt().clamp(0.90, 1.06)
+}
+
+/// Độ phủ của tấm nền icon Start (vuông bo góc r40/208 ≈ 0.97).
+fn plate_coverage(ctx: &egui::Context, tex_px: u32) -> f32 {
     ctx.include_bytes(start::URI, include_bytes!("../assets/start.svg"));
     let hint = egui::SizeHint::Size { width: tex_px, height: tex_px, maintain_aspect_ratio: true };
-    let (_, coverage) = trim_of(ctx, start::URI, hint);
-    (0.80 / coverage.max(0.05)).sqrt().clamp(0.90, 1.06)
+    trim_of(ctx, start::URI, hint).1
 }
+
+/// Khe giữa khung và icon khác kiểu tấm nền (tròn, hình tự do, vuông góc nhọn…), mỗi bên.
+const PLATE_GAP: f32 = 2.0;
 
 /// Vẽ ảnh `uri` vào `r` như icon app (bỏ viền trong suốt, cân cỡ theo diện tích nhìn thấy).
 /// `Some(true)`: đã vẽ; `None`: đang nạp; `Some(false)`: không nạp được.
@@ -836,9 +843,17 @@ pub fn paint_uri(ctx: &egui::Context, painter: &egui::Painter, r: Rect, uri: &st
             let (uv, coverage) = trim_of(ctx, uri, hint);
             let s = texture.size * uv.size();
             // không to hơn tấm nền icon Start: icon nào cũng nằm gọn trong khung
-            let f = (0.80 / coverage.max(0.05)).sqrt().clamp(0.90, 1.06).min(plate_scale(ctx, tex_px));
+            let ps = plate_scale(ctx, tex_px);
+            let mut f = (0.80 / coverage.max(0.05)).sqrt().clamp(0.90, 1.06).min(ps);
             // ô vuông thì giữ tỉ lệ ảnh; ô bị bẹp (icon nảy chạm đất) thì ảnh bẹp theo
             let m = s.x.max(s.y);
+            // icon cùng kiểu tấm nền (vuông, bo góc như nó) phủ kín khung; icon khác kiểu thì
+            // chừa khe PLATE_GAP tới khung, không sát mép mà cũng không lẹm ra
+            let same_shape = (s.x - s.y).abs() <= 0.04 * m && (coverage - plate_coverage(ctx, tex_px)).abs() <= 0.02;
+            if !same_shape {
+                let side = r.width().min(r.height()).max(1.0);
+                f = f.min((ps - 2.0 * PLATE_GAP / side).max(0.5));
+            }
             let ir = Rect::from_center_size(r.center(), vec2(s.x * r.width() * f / m, s.y * r.height() * f / m));
             painter.image(texture.id, ir, uv, tint);
             Some(true)
