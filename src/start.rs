@@ -7,7 +7,7 @@ use egui::{pos2, vec2, Align2, Color32, CornerRadius, FontId, Id, Key, Pos2, Rec
 use w11ui::icons::Icon;
 use w11ui::{ctxmenu, tokens};
 
-use crate::dock::{paint_icon, Action};
+use crate::dock::{paint_icon, plate_tile, Action};
 
 /// Một app trong menu Start.
 pub struct AppEntry {
@@ -242,6 +242,8 @@ impl Start {
                                         }
                                         let isz = 36.0 * (1.0 + 0.08 * hov) * if down { 0.92 } else { 1.0 };
                                         let ir = Rect::from_center_size(pos2(rect.center().x, rect.top() + 28.0 - 2.0 * hov), vec2(isz, isz));
+                                        // khung như trên dock: icon đủ kiểu đứng trên cùng một nền
+                                        p.add(plate_tile(ctx, ir, tex_px, &col));
                                         paint_icon(ctx, p, ir, a.icon.as_deref(), &a.id, tex_px, dark);
                                         let font = FontId::proportional(tokens::TEXT_CAPTION);
                                         let mut job = egui::text::LayoutJob::simple(a.name.clone(), font, col.text_primary, rect.width() - 8.0);

@@ -807,15 +807,20 @@ pub fn paint_icon(ctx: &egui::Context, painter: &egui::Painter, r: Rect, icon: O
 /// bo góc r40/208) và to hơn nó 1 điểm mỗi bên. Icon có tấm nền như vậy che kín, chỉ lộ viền 1
 /// điểm; icon khác kiểu (tròn, hình tự do) đứng trên nền này nên vẫn cùng một bộ. Cỡ tấm nền lấy
 /// đúng như icon Start được vẽ (bỏ viền trong suốt, cân theo diện tích) nên theo sát mọi cỡ icon.
-fn plate_tile(ctx: &egui::Context, ir: Rect, tex_px: u32, col: &tokens::Colors) -> egui::epaint::RectShape {
-    ctx.include_bytes(start::URI, include_bytes!("../assets/start.svg"));
-    let hint = egui::SizeHint::Size { width: tex_px, height: tex_px, maintain_aspect_ratio: true };
-    let (_, coverage) = trim_of(ctx, start::URI, hint);
-    let f = (0.80 / coverage.max(0.05)).sqrt().clamp(0.90, 1.06);
-    let plate = Rect::from_center_size(ir.center(), ir.size() * f);
+pub fn plate_tile(ctx: &egui::Context, ir: Rect, tex_px: u32, col: &tokens::Colors) -> egui::epaint::RectShape {
+    let plate = Rect::from_center_size(ir.center(), ir.size() * plate_scale(ctx, tex_px));
     let r = plate.expand(1.0);
     let radius = plate.width().min(plate.height()) * 40.0 / 208.0 + 1.0;
     egui::epaint::RectShape::new(r, CornerRadius::same(radius.round() as u8), col.subtle_hover, Stroke::new(1.0, col.stroke_hairline), StrokeKind::Inside)
+}
+
+/// Cỡ tấm nền icon Start so với ô icon (như `paint_uri` cân nó). Không icon nào vẽ to hơn cỡ này,
+/// để icon hình tròn hay hình tự do (độ phủ thấp, được phóng to) không lẹm ra ngoài khung.
+fn plate_scale(ctx: &egui::Context, tex_px: u32) -> f32 {
+    ctx.include_bytes(start::URI, include_bytes!("../assets/start.svg"));
+    let hint = egui::SizeHint::Size { width: tex_px, height: tex_px, maintain_aspect_ratio: true };
+    let (_, coverage) = trim_of(ctx, start::URI, hint);
+    (0.80 / coverage.max(0.05)).sqrt().clamp(0.90, 1.06)
 }
 
 /// Vẽ ảnh `uri` vào `r` như icon app (bỏ viền trong suốt, cân cỡ theo diện tích nhìn thấy).
@@ -829,7 +834,8 @@ pub fn paint_uri(ctx: &egui::Context, painter: &egui::Painter, r: Rect, uri: &st
             // cũng to bằng nhau (như macOS chuẩn hoá icon), giữ tỉ lệ ảnh
             let (uv, coverage) = trim_of(ctx, uri, hint);
             let s = texture.size * uv.size();
-            let f = (0.80 / coverage.max(0.05)).sqrt().clamp(0.90, 1.06);
+            // không to hơn tấm nền icon Start: icon nào cũng nằm gọn trong khung
+            let f = (0.80 / coverage.max(0.05)).sqrt().clamp(0.90, 1.06).min(plate_scale(ctx, tex_px));
             // ô vuông thì giữ tỉ lệ ảnh; ô bị bẹp (icon nảy chạm đất) thì ảnh bẹp theo
             let m = s.x.max(s.y);
             let ir = Rect::from_center_size(r.center(), vec2(s.x * r.width() * f / m, s.y * r.height() * f / m));
