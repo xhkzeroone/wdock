@@ -10,10 +10,14 @@ use crate::config::{Config, Hover, Style};
 const W: f32 = 404.0;
 const ROW_H: f32 = 46.0;
 const GENIE_ID: &str = "wdock-genie";
+const OPEN_CLOSE_ID: &str = "wdock-open-close";
 
 /// Đóng bảng: lần mở sau hỏi lại KWin (có thể đã đổi trong System Settings).
 pub fn forget(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove::<Option<bool>>(egui::Id::unique(GENIE_ID)));
+    ctx.data_mut(|d| {
+        d.remove::<Option<bool>>(egui::Id::unique(GENIE_ID));
+        d.remove::<Option<&'static str>>(egui::Id::unique(OPEN_CLOSE_ID));
+    });
 }
 
 /// Một thẻ: các dòng cách nhau bằng vạch mảnh.
@@ -289,6 +293,19 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                         if toggle(ui, &mut on).changed() {
                             crate::kwin::set_genie(on);
                             ui.ctx().data_mut(|d| d.insert_temp(id, Some(on)));
+                        }
+                    });
+                }
+                let id = egui::Id::unique(OPEN_CLOSE_ID);
+                let fx = ui.ctx().data_mut(|d| *d.get_temp_mut_or_insert_with(id, crate::kwin::open_close));
+                if let Some(mut fx) = fx {
+                    c.row(ui, &t!("set.open_close"), Some(&t!("set.open_close_desc")), |ui| {
+                        let before = fx;
+                        let [scale, glide, fade] = crate::kwin::OPEN_CLOSE;
+                        segmented(ui, &mut fx, &[(scale, t!("set.fx_scale")), (glide, t!("set.fx_glide")), (fade, t!("set.fx_fade")), ("", t!("set.off"))]);
+                        if fx != before {
+                            crate::kwin::set_open_close(fx);
+                            ui.ctx().data_mut(|d| d.insert_temp(id, Some(fx)));
                         }
                     });
                 }
