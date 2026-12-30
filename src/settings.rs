@@ -11,12 +11,14 @@ const W: f32 = 404.0;
 const ROW_H: f32 = 46.0;
 const GENIE_ID: &str = "wdock-genie";
 const OPEN_CLOSE_ID: &str = "wdock-open-close";
+const SPEED_ID: &str = "wdock-anim-speed";
 
 /// Đóng bảng: lần mở sau hỏi lại KWin (có thể đã đổi trong System Settings).
 pub fn forget(ctx: &egui::Context) {
     ctx.data_mut(|d| {
         d.remove::<Option<bool>>(egui::Id::unique(GENIE_ID));
         d.remove::<Option<&'static str>>(egui::Id::unique(OPEN_CLOSE_ID));
+        d.remove::<Option<f32>>(egui::Id::unique(SPEED_ID));
     });
 }
 
@@ -26,7 +28,7 @@ struct Card {
 }
 
 impl Card {
-    fn row(&mut self, ui: &mut Ui, label: &str, desc: Option<&str>, add: impl FnOnce(&mut Ui)) {
+    fn row<R>(&mut self, ui: &mut Ui, label: &str, desc: Option<&str>, add: impl FnOnce(&mut Ui) -> R) {
         let col = tokens::colors(ui.visuals());
         if self.rows > 0 {
             let y = ui.cursor().top();
@@ -120,7 +122,7 @@ fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
     resp
 }
 
-fn slider(ui: &mut Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>, step: f64, fmt: impl Fn(f64) -> String) {
+fn slider(ui: &mut Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>, step: f64, fmt: impl Fn(f64) -> String) -> Response {
     let col = tokens::colors(ui.visuals());
     // giá trị ở bên phải, cột cố định: thanh trượt không nhảy khi số đổi độ dài
     let text = fmt(*v as f64);
@@ -131,7 +133,7 @@ fn slider(ui: &mut Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>, step: 
     vis.handle_shape = egui::style::HandleShape::Circle;
     // phần đã kéo tô màu nhấn (Fluent), núm sáng
     vis.selection.bg_fill = col.accent;
-    ui.add(egui::Slider::new(v, range).step_by(step).show_value(false).trailing_fill(true));
+    ui.add(egui::Slider::new(v, range).step_by(step).show_value(false).trailing_fill(true))
 }
 
 fn px(x: f64) -> String {
@@ -306,6 +308,20 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                         if fx != before {
                             crate::kwin::set_open_close(fx);
                             ui.ctx().data_mut(|d| d.insert_temp(id, Some(fx)));
+                        }
+                    });
+                }
+                // tốc độ = 1 / hệ số thời lượng chung của KDE; ghi khi thả tay để KWin không phải đọc lại liên tục
+                let id = egui::Id::unique(SPEED_ID);
+                let speed = ui.ctx().data_mut(|d| *d.get_temp_mut_or_insert_with(id, || crate::kwin::anim_factor().map(|f| if f > 0.0 { (1.0 / f).clamp(0.25, 4.0) } else { 4.0 })));
+                if let Some(mut speed) = speed {
+                    c.row(ui, &t!("set.anim_speed"), Some(&t!("set.anim_speed_desc")), |ui| {
+                        let r = slider(ui, &mut speed, 0.25..=4.0, 0.25, |x| format!("×{x}"));
+                        if r.changed() {
+                            ui.ctx().data_mut(|d| d.insert_temp(id, Some(speed)));
+                        }
+                        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                            crate::kwin::set_anim_factor(1.0 / speed);
                         }
                     });
                 }

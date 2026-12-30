@@ -71,4 +71,6 @@ set:
   fx_scale: Zoom
   fx_glide: Glide
   fx_fade: Fade
+  anim_speed: Animation speed
+  anim_speed_desc: "For all of KDE's animations; ×1 is the default, lower is slower"
   margin: Distance from the edge

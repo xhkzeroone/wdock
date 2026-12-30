@@ -73,3 +73,22 @@ fn apply(load: Option<&'static str>, unload: &[&str]) {
         }
     });
 }
+
+/// Hệ số thời lượng animation chung của KDE (`kdeglobals [KDE] AnimationDurationFactor`):
+/// 1 là mặc định, nhỏ hơn là nhanh hơn. `None` khi không có kreadconfig6 (không phải KDE).
+pub fn anim_factor() -> Option<f32> {
+    let out = std::process::Command::new("kreadconfig6")
+        .args(["--file", "kdeglobals", "--group", "KDE", "--key", "AnimationDurationFactor", "--default", "1"])
+        .output()
+        .ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().parse().unwrap_or(1.0))
+}
+
+/// Ghi hệ số với `--notify`: KWin và các app Qt đổi ngay, không cần đăng nhập lại.
+pub fn set_anim_factor(f: f32) {
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("kwriteconfig6")
+            .args(["--notify", "--file", "kdeglobals", "--group", "KDE", "--key", "AnimationDurationFactor", &format!("{f}")])
+            .status();
+    });
+}
