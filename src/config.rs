@@ -80,22 +80,22 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             pinned: vec![],
-            icon_size: 32.0,
+            icon_size: 40.0,
             magnify: 1.6,
             margin: 3.0,
             reserve_space: true,
             autohide: false,
             show_running: true,
             dark: None,
-            radius: 12.0,
-            opacity: 0.72,
+            radius: 20.0,
+            opacity: 0.6,
             blur: false,
             style: Style::Acrylic,
             previews: true,
             hover: Hover::Both,
             start_divider: false,
-            window_gap: 1.0,
-            output: String::new(),
+            window_gap: 3.0,
+            output: "all".to_string(),
             screens: vec![],
         }
     }
@@ -118,14 +118,19 @@ impl Config {
             }
         }
         let mut c = Config::default();
-        // ghim sẵn trong lần chạy đầu (chỉ app có cài): một trình quản lý file, một trình duyệt, một terminal, một trình soạn thảo là đủ
+        // ghim sẵn trong lần chạy đầu (chỉ app có cài, theo thứ tự này); mỗi nhóm lấy app đầu tiên
+        // có cài, các app sau trong nhóm là thay thế khi không có app đầu
         let groups: &[&[&str]] = &[
             &["fexplorer.desktop", "org.kde.dolphin.desktop"],
-            &["firefox.desktop", "chromium.desktop", "google-chrome.desktop"],
             &["wterminal.desktop", "org.kde.konsole.desktop"],
             &["w11notepad.desktop", "org.kde.kate.desktop"],
-            &["code-oss.desktop", "code.desktop"],
             &["systemsettings.desktop"],
+            &["wgit.desktop"],
+            &["teams-linux.desktop"],
+            &["com.anthropic.Claude.desktop"],
+            &["microsoft-edge.desktop", "firefox.desktop", "chromium.desktop", "google-chrome.desktop"],
+            &["wphotos.desktop"],
+            &["wmarkdown.desktop"],
         ];
         for g in groups {
             if let Some(id) = g.iter().find(|id| installed(id)) {
