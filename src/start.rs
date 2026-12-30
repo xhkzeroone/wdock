@@ -357,11 +357,13 @@ fn paint_power(p: &egui::Painter, r: Rect, color: Color32) {
     p.line_segment([c - vec2(0.0, rad + 1.0), c - vec2(0.0, rad * 0.15)], stroke);
 }
 
+/// Ảnh icon của nút Start.
+pub const URI: &str = "bytes://wdock/start.svg";
+
 /// Biểu tượng của nút Start: cùng ngôn ngữ với icon các app (W11 app icon v3: tấm kính mờ bo góc,
 /// quầng màu ở góc dưới phải, viền mảnh, hình bốn ô vuông chuyển sắc, ô trên phải nhạt 45% như nét
 /// phụ), vẽ qua đúng đường của icon app nên cùng cỡ, cùng cách cân diện tích.
 pub fn paint_start(ctx: &egui::Context, p: &egui::Painter, r: Rect, tex_px: u32, pressed: bool) {
-    const URI: &str = "bytes://wdock/start.svg";
     ctx.include_bytes(URI, include_bytes!("../assets/start.svg"));
     let tint = if pressed { Color32::from_gray(215) } else { Color32::WHITE };
     crate::dock::paint_uri(ctx, p, r, URI, tex_px, tint);

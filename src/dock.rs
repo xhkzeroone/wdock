@@ -451,7 +451,9 @@ impl Dock {
         }
         let sz = m.icon * start_scale * if spressed { 0.92 } else { 1.0 };
         let sc = pos2(start_cell.center().x, start_cell.center().y + m.icon / 2.0 - sz / 2.0);
-        start::paint_start(ctx, &painter, Rect::from_center_size(sc, vec2(sz, sz)), tex_px, spressed);
+        let sir = Rect::from_center_size(sc, vec2(sz, sz));
+        painter.add(plate_tile(ctx, sir, tex_px, &col));
+        start::paint_start(ctx, &painter, sir, tex_px, spressed);
         if sresp.clicked() {
             self.menu = None;
             self.start.toggle();
@@ -506,6 +508,7 @@ impl Dock {
             // chạm đất: bẹp xuống, bè ra một chút, đáy giữ nguyên
             let (sw, sh) = (isz * (1.0 + 0.08 * squash), isz * (1.0 - 0.1 * squash));
             let ir = Rect::from_min_size(pos2(c.x - sw / 2.0, c.y + isz / 2.0 - sh), vec2(sw, sh));
+            painter.add(plate_tile(ctx, ir, tex_px, &col));
             paint_icon(ctx, &painter, ir, it.icon.as_deref(), &it.key, tex_px, dark);
             if pressed {
                 // bấm giữ: icon tối đi một chút
@@ -798,6 +801,21 @@ pub fn paint_icon(ctx: &egui::Context, painter: &egui::Painter, r: Rect, icon: O
     let rr = r.shrink(r.width() * 0.08);
     painter.rect_filled(rr, CornerRadius::same((rr.width() * 0.22) as u8), bg);
     icons::paint(painter, rr.shrink(rr.width() * 0.25), Icon::Apps, Color32::WHITE);
+}
+
+/// Khung sau mỗi icon (cả nút Start): nền mờ, viền mảnh, đúng hình tấm nền của icon Start (vuông
+/// bo góc r40/208) và to hơn nó 1 điểm mỗi bên. Icon có tấm nền như vậy che kín, chỉ lộ viền 1
+/// điểm; icon khác kiểu (tròn, hình tự do) đứng trên nền này nên vẫn cùng một bộ. Cỡ tấm nền lấy
+/// đúng như icon Start được vẽ (bỏ viền trong suốt, cân theo diện tích) nên theo sát mọi cỡ icon.
+fn plate_tile(ctx: &egui::Context, ir: Rect, tex_px: u32, col: &tokens::Colors) -> egui::epaint::RectShape {
+    ctx.include_bytes(start::URI, include_bytes!("../assets/start.svg"));
+    let hint = egui::SizeHint::Size { width: tex_px, height: tex_px, maintain_aspect_ratio: true };
+    let (_, coverage) = trim_of(ctx, start::URI, hint);
+    let f = (0.80 / coverage.max(0.05)).sqrt().clamp(0.90, 1.06);
+    let plate = Rect::from_center_size(ir.center(), ir.size() * f);
+    let r = plate.expand(1.0);
+    let radius = plate.width().min(plate.height()) * 40.0 / 208.0 + 1.0;
+    egui::epaint::RectShape::new(r, CornerRadius::same(radius.round() as u8), col.subtle_hover, Stroke::new(1.0, col.stroke_hairline), StrokeKind::Inside)
 }
 
 /// Vẽ ảnh `uri` vào `r` như icon app (bỏ viền trong suốt, cân cỡ theo diện tích nhìn thấy).
