@@ -225,7 +225,7 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                     );
                 });
                 if cfg.hover.grows() {
-                    c.row(ui, &t!("set.magnify"), None, |ui| slider(ui, &mut cfg.magnify, 1.05..=1.6, 0.05, |x| format!("×{x:.2}")));
+                    c.row(ui, &t!("set.magnify"), None, |ui| slider(ui, &mut cfg.magnify, 1.05..=2.5, 0.05, |x| format!("×{x:.2}")));
                 }
                 c.row(ui, &t!("set.previews"), Some(&t!("set.previews_desc")), |ui| {
                     toggle(ui, &mut cfg.previews);

@@ -357,46 +357,14 @@ fn paint_power(p: &egui::Painter, r: Rect, color: Color32) {
     p.line_segment([c - vec2(0.0, rad + 1.0), c - vec2(0.0, rad * 0.15)], stroke);
 }
 
-/// Biểu tượng của nút Start: bốn ô vuông bo góc màu nhấn.
-pub fn paint_start(p: &egui::Painter, r: Rect, accent: Color32, pressed: bool) {
-    // Icon của nút Start, cùng ngôn ngữ với icon app trên dock: một ô vuông bo tròn (squircle) màu
-    // nhấn, chuyển sắc nhẹ từ trên xuống, viền sáng mảnh ở mép trên, ở giữa là lưới 3×3 chấm
-    // trắng ("mọi ứng dụng"). Tỉ lệ khung theo icon app (ô vuông chiếm ~84% cỡ icon).
-    let s = r.width() * 0.9;
-    let tile = Rect::from_center_size(r.center(), vec2(s, s));
-    let k = if pressed { 0.82 } else { 1.0 };
-    let top = accent.lerp_to_gamma(Color32::WHITE, 0.28).gamma_multiply(k);
-    let bottom = accent.lerp_to_gamma(Color32::BLACK, 0.12).gamma_multiply(k);
-    let pts = squircle(tile, s * 0.26, 10);
-    // nền có khử răng cưa, rồi lớp chuyển sắc (lưới tam giác, màu theo độ cao) đè bên trong
-    p.add(egui::Shape::convex_polygon(pts.clone(), bottom, Stroke::NONE));
-    let inner = squircle(tile.shrink(0.6), s * 0.26 - 0.6, 10);
-    let mut mesh = egui::Mesh::default();
-    let shade = |y: f32| {
-        let t = ((y - tile.top()) / s).clamp(0.0, 1.0);
-        top.lerp_to_gamma(bottom, t)
-    };
-    mesh.colored_vertex(tile.center(), shade(tile.center().y));
-    for q in &inner {
-        mesh.colored_vertex(*q, shade(q.y));
-    }
-    let n = inner.len() as u32;
-    for i in 0..n {
-        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
-    }
-    p.add(mesh);
-    // viền sáng mép trên (như ánh sáng chiếu từ trên)
-    let hl: Vec<egui::Pos2> = pts.iter().copied().filter(|q| q.y < tile.top() + s * 0.3).collect();
-    p.add(egui::Shape::line(hl, Stroke::new((s * 0.03).max(0.8), Color32::from_white_alpha(70))));
-    // lưới 3×3 chấm
-    let dot = s * 0.075;
-    let step = s * 0.21;
-    for j in -1..=1 {
-        for i in -1..=1 {
-            let c = tile.center() + vec2(i as f32 * step, j as f32 * step);
-            p.circle_filled(c, dot, Color32::from_white_alpha(if pressed { 220 } else { 245 }));
-        }
-    }
+/// Biểu tượng của nút Start: cùng ngôn ngữ với icon các app (W11 app icon v3: tấm kính mờ bo góc,
+/// quầng màu ở góc dưới phải, viền mảnh, hình bốn ô vuông chuyển sắc, ô trên phải nhạt 45% như nét
+/// phụ), vẽ qua đúng đường của icon app nên cùng cỡ, cùng cách cân diện tích.
+pub fn paint_start(ctx: &egui::Context, p: &egui::Painter, r: Rect, tex_px: u32, pressed: bool) {
+    const URI: &str = "bytes://wdock/start.svg";
+    ctx.include_bytes(URI, include_bytes!("../assets/start.svg"));
+    let tint = if pressed { Color32::from_gray(215) } else { Color32::WHITE };
+    crate::dock::paint_uri(ctx, p, r, URI, tex_px, tint);
 }
 
 /// Thanh chữ cái # A–Z dọc theo `strip`: chữ có app thì đậm và bấm được. Trả app đầu tiên của
@@ -444,25 +412,6 @@ fn alphabet(ui: &mut egui::Ui, strip: Rect, list: &[(u8, &AppEntry)], col: &toke
         }
     }
     (out, hovered)
-}
-
-/// Đường viền ô vuông bo góc (các điểm theo chiều kim đồng hồ), `segs` đoạn mỗi góc.
-fn squircle(r: Rect, rad: f32, segs: usize) -> Vec<egui::Pos2> {
-    let rad = rad.min(r.width() / 2.0).min(r.height() / 2.0);
-    let corners = [
-        (r.right() - rad, r.top() + rad, -90.0f32),
-        (r.right() - rad, r.bottom() - rad, 0.0),
-        (r.left() + rad, r.bottom() - rad, 90.0),
-        (r.left() + rad, r.top() + rad, 180.0),
-    ];
-    let mut v = Vec::with_capacity(4 * (segs + 1));
-    for (cx, cy, a0) in corners {
-        for i in 0..=segs {
-            let a = (a0 + 90.0 * i as f32 / segs as f32).to_radians();
-            v.push(egui::pos2(cx + rad * a.cos(), cy + rad * a.sin()));
-        }
-    }
-    v
 }
 
 /// Chạy lệnh nguồn: KDE Plasma có hỏi lưu việc đang làm (qua D-Bus của ksmserver), nơi khác qua

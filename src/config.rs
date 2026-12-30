@@ -130,7 +130,7 @@ impl Config {
         self.radius = self.radius.clamp(0.0, 32.0);
         self.opacity = self.opacity.clamp(0.2, 1.0);
         self.window_gap = self.window_gap.clamp(0.0, 48.0);
-        self.magnify = self.magnify.clamp(1.0, 2.0);
+        self.magnify = self.magnify.clamp(1.0, 2.5);
         self.margin = self.margin.clamp(0.0, 64.0);
     }
 

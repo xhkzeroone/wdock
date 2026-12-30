@@ -100,6 +100,8 @@ pub struct Dock {
     springs: Vec<Spring>,
     /// Chỗ con trỏ vừa ở trên thanh (để sóng lan ra từ đó cả khi con trỏ đã rời đi).
     last_px: f32,
+    /// Bề ngang thanh đã giãn tới khi phóng to: giữ nguyên tới khi con trỏ rời dock rồi mới co về.
+    held_w: Option<f32>,
     /// Khung xem trước đang mở cho ô này; lúc con trỏ còn ở trên ô / khung lần cuối.
     preview: Option<(String, Instant)>,
     /// Vừa bấm vào ô này: không hiện khung xem trước cho nó tới khi con trỏ rời ô.
@@ -219,7 +221,7 @@ impl Metrics {
 
 impl Dock {
     pub fn new() -> Dock {
-        Dock { menu: None, menu_opened: None, launching: HashMap::new(), left_at: None, drag: None, start: Start::new(), springs: vec![], last_px: 0.0, preview: None, no_preview: None }
+        Dock { menu: None, menu_opened: None, launching: HashMap::new(), left_at: None, drag: None, start: Start::new(), springs: vec![], last_px: 0.0, held_w: None, preview: None, no_preview: None }
     }
 
     pub fn open_settings(&mut self) {
@@ -307,8 +309,7 @@ impl Dock {
         let base_x = |c: usize| base_left + c as f32 * (m.cell + m.gap) + if after_sep(c) { sep_w } else { 0.0 } + if sep0 && c >= 1 { sep0_w } else { 0.0 } + m.cell / 2.0;
         let magnify_on = cfg.hover.grows() && cfg.magnify > 1.01 && self.menu.is_none() && !self.start.open && self.drag.is_none();
         let near = pointer.filter(|p| magnify_on && p.y >= bar_bottom - m.bar_h - m.icon * (cfg.magnify - 1.0) && hide < 0.01);
-        // khung cố định: các ô không đổi chỗ, không đổi cỡ. Chỉ icon đang được trỏ to lên (tràn lên
-        // trên thanh), các icon khác đứng yên
+        // vị trí gốc của các ô (chưa phóng to); phóng to thì các ô dạt ra hai bên (dưới đây)
         let mut all_cells = Vec::with_capacity(n);
         let mut x = base_left;
         for c in 0..n {
@@ -321,9 +322,9 @@ impl Dock {
             all_cells.push(Rect::from_min_size(pos2(x, bar_bottom - m.pad - m.cell + shift), vec2(m.cell, m.cell)));
             x += m.cell + m.gap;
         }
-        // độ to đích của từng icon: icon dưới con trỏ to hết cỡ, icon kề chỉ nhích nhẹ (sóng hẹp);
-        // khung và vị trí các ô không đổi, phần to thêm chỉ mọc lên trên thanh
-        let sigma = m.cell * 0.6;
+        // độ to đích của từng icon: icon dưới con trỏ to hết cỡ, icon kề to dần theo sóng rộng ~1.3 ô (như macOS);
+        // phần to thêm mọc lên trên thanh, các ô bên cạnh dạt ra nhường chỗ
+        let sigma = m.cell * 1.3;
         let target: Vec<f32> = (0..n)
             .map(|c| match near {
                 Some(p) => {
@@ -350,6 +351,24 @@ impl Dock {
             ctx.request_repaint();
         }
         let scale: Vec<f32> = self.springs.iter().map(|s| s.x).collect();
+        // icon to lên thì đẩy hàng ra hai bên: chỉ khoảng cách nới ra (phần icon to thêm), cỡ ô và
+        // chiều cao thanh giữ nguyên. Chỗ dưới con trỏ đứng yên: phần nới bên trái con trỏ dồn sang
+        // trái, phần bên phải dồn sang phải, nên icon không trượt khỏi chuột. Cỡ đích tính theo vị
+        // trí gốc (ở trên) nên ô xê dịch không làm sóng phóng to đổi theo.
+        if cfg.hover.grows() {
+            let extra: Vec<f32> = scale.iter().map(|s| m.icon * (s - 1.0).max(0.0)).collect();
+            let left_of_anchor: f32 = all_cells
+                .iter()
+                .zip(&extra)
+                .map(|(r, e)| e * ((self.last_px - r.left()) / r.width()).clamp(0.0, 1.0))
+                .sum();
+            let mut acc = 0.0;
+            for (r, e) in all_cells.iter_mut().zip(&extra) {
+                let off = acc + e / 2.0 - left_of_anchor;
+                *r = Rect::from_center_size(pos2(r.center().x + off, r.center().y), vec2(m.cell + e, m.cell));
+                acc += e;
+            }
+        }
         let start_cell = all_cells[0];
         let cells: Vec<Rect> = all_cells[1..].to_vec();
         let start_scale = scale[0];
@@ -360,7 +379,22 @@ impl Dock {
         }
         let content_l = start_cell.left();
         let content_r = cells.last().map_or(start_cell.right(), |r| r.right());
-        let bar = Rect::from_min_max(pos2(content_l - m.pad, bar_bottom - m.bar_h + shift), pos2(content_r + m.pad, bar_bottom + shift));
+        // thanh đã giãn thì giữ bề ngang lớn nhất tới khi con trỏ rời dock (không co giãn theo từng
+        // bước chuột), rồi co mượt về theo các ô; tâm thanh theo hàng icon nên luôn ôm hết các ô
+        let content_w = content_r - content_l;
+        let bar_w = match (self.held_w, near.is_some()) {
+            (Some(h), true) => h.max(content_w),
+            (Some(h), false) => {
+                let k = 1.0 - (-dt * 14.0).exp();
+                let w = h + (content_w - h) * k;
+                if w - content_w > 0.5 { ctx.request_repaint(); w } else { content_w }
+            }
+            (None, true) => content_w,
+            (None, false) => content_w,
+        };
+        self.held_w = (near.is_some() || bar_w > content_w).then_some(bar_w);
+        let mid = (content_l + content_r) / 2.0;
+        let bar = Rect::from_min_max(pos2(mid - bar_w / 2.0 - m.pad, bar_bottom - m.bar_h + shift), pos2(mid + bar_w / 2.0 + m.pad, bar_bottom + shift));
 
         // vùng nhận chuột
         out.tall = self.menu.is_some() || self.start.open;
@@ -414,13 +448,21 @@ impl Dock {
         let mut hovered_item = None;
         // nút Start
         let sresp = ui.interact(start_cell, Id::unique("start_btn"), Sense::click());
-        let shl = ctx.animate_bool_with_time(Id::unique("hl_start"), cfg.hover.highlights() && (sresp.hovered() || self.start.open), 0.12);
+        let spressed = sresp.is_pointer_button_down_on();
+        let shl = ctx.animate_bool_with_time(Id::unique("hl_start"), cfg.hover.highlights() && (sresp.hovered() || spressed || self.start.open), 0.12);
         if shl > 0.0 {
-            painter.rect_filled(start_cell.shrink(2.0), CornerRadius::same((rad * 0.6).round() as u8), col.subtle_hover.gamma_multiply(shl));
+            // như nền tô của icon app: icon phóng to thì nền cao lên (đáy giữ nguyên) và rộng ra
+            // theo icon, không thì icon Start (tấm kính kín gần cả ô) che mất nền
+            let inner = start_cell.shrink(2.0);
+            let grow = (m.icon * start_scale - m.icon).max(0.0);
+            let w = inner.width().max(m.icon * start_scale + 8.0);
+            let hr = Rect::from_min_max(pos2(inner.center().x - w / 2.0, inner.top() - grow), pos2(inner.center().x + w / 2.0, inner.bottom()));
+            let c = if spressed { col.subtle_pressed } else { col.subtle_hover };
+            painter.rect_filled(hr, CornerRadius::same((rad * 0.6).round() as u8), c.gamma_multiply(shl));
         }
-        let sz = m.icon * start_scale * if sresp.is_pointer_button_down_on() { 0.92 } else { 1.0 };
+        let sz = m.icon * start_scale * if spressed { 0.92 } else { 1.0 };
         let sc = pos2(start_cell.center().x, start_cell.center().y + m.icon / 2.0 - sz / 2.0);
-        start::paint_start(&painter, Rect::from_center_size(sc, vec2(sz, sz)), col.accent, sresp.is_pointer_button_down_on());
+        start::paint_start(ctx, &painter, Rect::from_center_size(sc, vec2(sz, sz)), tex_px, spressed);
         if sresp.clicked() {
             self.menu = None;
             self.start.toggle();
@@ -756,23 +798,10 @@ pub fn paint_icon(ctx: &egui::Context, painter: &egui::Painter, r: Rect, icon: O
     for name in names {
         let lower = name.to_lowercase();
         let Some(uri) = w11ui::xdg::icon_uri_ready(name).or_else(|| w11ui::xdg::icon_uri_ready(&lower)) else { continue };
-        let hint = egui::SizeHint::Size { width: tex_px, height: tex_px, maintain_aspect_ratio: true };
-        let opts = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
-        match ctx.try_load_texture(&uri, opts, hint) {
-            Ok(egui::load::TexturePoll::Ready { texture }) => {
-                // bỏ viền trong suốt của ảnh, rồi cân cỡ theo diện tích nhìn thấy: icon nào trông
-                // cũng to bằng nhau (như macOS chuẩn hoá icon), giữ tỉ lệ ảnh
-                let (uv, coverage) = trim_of(ctx, &uri, hint);
-                let s = texture.size * uv.size();
-                let f = (0.80 / coverage.max(0.05)).sqrt().clamp(0.90, 1.06);
-                // ô vuông thì giữ tỉ lệ ảnh; ô bị bẹp (icon nảy chạm đất) thì ảnh bẹp theo
-                let m = s.x.max(s.y);
-                let ir = Rect::from_center_size(r.center(), vec2(s.x * r.width() * f / m, s.y * r.height() * f / m));
-                painter.image(texture.id, ir, uv, Color32::WHITE);
-                return;
-            }
-            Ok(egui::load::TexturePoll::Pending { .. }) => return,
-            Err(_) => continue,
+        match paint_uri(ctx, painter, r, &uri, tex_px, Color32::WHITE) {
+            Some(true) => return,
+            Some(false) => continue,
+            None => return,
         }
     }
     // icon chung: ô bo góc màu xanh với hình "ứng dụng"
@@ -780,6 +809,29 @@ pub fn paint_icon(ctx: &egui::Context, painter: &egui::Painter, r: Rect, icon: O
     let rr = r.shrink(r.width() * 0.08);
     painter.rect_filled(rr, CornerRadius::same((rr.width() * 0.22) as u8), bg);
     icons::paint(painter, rr.shrink(rr.width() * 0.25), Icon::Apps, Color32::WHITE);
+}
+
+/// Vẽ ảnh `uri` vào `r` như icon app (bỏ viền trong suốt, cân cỡ theo diện tích nhìn thấy).
+/// `Some(true)`: đã vẽ; `None`: đang nạp; `Some(false)`: không nạp được.
+pub fn paint_uri(ctx: &egui::Context, painter: &egui::Painter, r: Rect, uri: &str, tex_px: u32, tint: Color32) -> Option<bool> {
+    let hint = egui::SizeHint::Size { width: tex_px, height: tex_px, maintain_aspect_ratio: true };
+    let opts = egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR };
+    match ctx.try_load_texture(uri, opts, hint) {
+        Ok(egui::load::TexturePoll::Ready { texture }) => {
+            // bỏ viền trong suốt của ảnh, rồi cân cỡ theo diện tích nhìn thấy: icon nào trông
+            // cũng to bằng nhau (như macOS chuẩn hoá icon), giữ tỉ lệ ảnh
+            let (uv, coverage) = trim_of(ctx, uri, hint);
+            let s = texture.size * uv.size();
+            let f = (0.80 / coverage.max(0.05)).sqrt().clamp(0.90, 1.06);
+            // ô vuông thì giữ tỉ lệ ảnh; ô bị bẹp (icon nảy chạm đất) thì ảnh bẹp theo
+            let m = s.x.max(s.y);
+            let ir = Rect::from_center_size(r.center(), vec2(s.x * r.width() * f / m, s.y * r.height() * f / m));
+            painter.image(texture.id, ir, uv, tint);
+            Some(true)
+        }
+        Ok(egui::load::TexturePoll::Pending { .. }) => None,
+        Err(_) => Some(false),
+    }
 }
 
 /// Phần có hình của icon (toạ độ uv, bỏ viền trong suốt) và độ phủ của nó (tỉ lệ điểm ảnh không
@@ -1057,7 +1109,7 @@ mod tests {
             prev = Some(xs);
         }
         eprintln!("bước nhảy lớn nhất của tâm một ô khi chuột đi 1 điểm: {:.2} (tại x = {})", worst.0, worst.1);
-        // khung cố định: rê chuột không làm ô nào xê dịch
-        assert!(worst.0 < 0.01, "ô bị xê dịch: {worst:?}");
+        // các ô dạt ra theo icon phóng to nhưng trôi mượt: chuột đi 1 điểm thì không ô nào nhảy cóc
+        assert!(worst.0 < 3.0, "ô nhảy cóc: {worst:?}");
     }
 }
