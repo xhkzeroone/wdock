@@ -188,7 +188,7 @@ pub fn launch(app: &DesktopApp, token: Option<&str>) -> std::io::Result<()> {
     if let Some(t) = token {
         cmd.env("XDG_ACTIVATION_TOKEN", t).env("DESKTOP_STARTUP_ID", t);
     }
-    cmd.spawn().map(drop)
+    cmd.spawn().map(reap)
 }
 
 #[cfg(test)]
@@ -203,4 +203,13 @@ mod tests {
         assert_eq!(exec_basename("env FOO=1 firefox %u").as_deref(), Some("firefox"));
         assert_eq!(exec_basename("flatpak run org.x.App").as_deref(), None);
     }
+}
+
+/// Chờ tiến trình con thoát ở một luồng riêng (không để thành zombie). Không dùng SIGCHLD =
+/// SIG_IGN: cài đặt đó làm hỏng `Command::output()` của chính dock (fc-match → mất font hệ thống)
+/// và bị các app được mở thừa hưởng (Firefox báo waitpid ECHILD).
+pub fn reap(mut child: std::process::Child) {
+    let _ = std::thread::Builder::new().name("wdock-reap".into()).spawn(move || {
+        let _ = child.wait();
+    });
 }

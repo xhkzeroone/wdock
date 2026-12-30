@@ -38,12 +38,14 @@ pub struct Ime {
     preediting: bool,
     /// Vừa có sự kiện từ bộ gõ: lần gửi surrounding tới là do bộ gõ đổi chữ.
     by_ime: bool,
+    /// Bộ gõ vừa đổi chữ: khung tới gửi lại surrounding dù không đổi.
+    resend: bool,
 }
 
 impl Ime {
     pub fn bind(globals: &GlobalList, qh: &QueueHandle<State>) -> Option<Ime> {
         let manager = globals.bind::<ZwpTextInputManagerV3, _, _>(qh, 1..=1, Ud).ok()?;
-        Some(Ime { manager, ti: None, focused: false, enabled: false, rect: None, sent: None, pending: Pending::default(), preediting: false, by_ime: false })
+        Some(Ime { manager, ti: None, focused: false, enabled: false, rect: None, sent: None, pending: Pending::default(), preediting: false, by_ime: false, resend: false })
     }
 
     pub fn set_seat(&mut self, seat: &WlSeat, qh: &QueueHandle<State>) {
@@ -83,7 +85,14 @@ impl Ime {
         }
         // đang soạn (preedit) thì chữ của egui có cả preedit: không gửi surrounding lúc đó
         if !self.preediting {
-            if let Some(s) = surrounding.filter(|s| self.sent.as_ref() != Some(s)) {
+            // sau mỗi lần bộ gõ đổi chữ phải trả lời lại trạng thái (giao thức yêu cầu), kể cả khi
+            // chữ đúng như đã đoán: không có thì bộ gõ coi surrounding là cũ và quay về kiểu
+            // "chèn tạm rồi gửi Backspace giả"
+            let force = std::mem::take(&mut self.resend);
+            if let Some(s) = surrounding.filter(|s| force || self.sent.as_ref() != Some(s)) {
+                if log_on() {
+                    eprintln!("wdock-ime: send surrounding {:?} cursor={} anchor={}", s.text, s.cursor, s.anchor);
+                }
                 ti.set_surrounding_text(s.text.clone(), s.cursor as i32, s.anchor as i32);
                 ti.set_text_change_cause(if self.by_ime { ChangeCause::InputMethod } else { ChangeCause::Other });
                 self.sent = Some(s);
@@ -100,7 +109,18 @@ impl Ime {
     /// Áp các thay đổi theo thứ tự của giao thức: bỏ preedit, xoá quanh con trỏ, chèn commit,
     /// preedit mới.
     fn apply(&mut self, out: &mut Vec<egui::Event>) {
+        let from = out.len();
+        self.apply_inner(out);
+        if log_on() {
+            eprintln!("wdock-ime:   -> {:?}  model={:?}", &out[from..], self.sent);
+        }
+    }
+
+    fn apply_inner(&mut self, out: &mut Vec<egui::Event>) {
         let p = std::mem::take(&mut self.pending);
+        if p.commit.is_some() || p.delete.is_some() {
+            self.resend = true;
+        }
         if self.preediting || p.preedit.is_none() {
             out.push(egui::Event::Ime(egui::ImeEvent::Preedit { text: String::new(), active_range_chars: None }));
         }
@@ -155,6 +175,12 @@ impl Ime {
     }
 }
 
+/// WDOCK_IME_LOG=1: in mọi sự kiện bộ gõ / phím ra stderr (để bắt lỗi gõ).
+pub fn log_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("WDOCK_IME_LOG").is_some())
+}
+
 impl Dispatch2<ZwpTextInputManagerV3, State> for Ud {
     fn event(&self, _: &mut State, _: &ZwpTextInputManagerV3, _: <ZwpTextInputManagerV3 as Proxy>::Event, _: &Connection, _: &QueueHandle<State>) {}
 }
@@ -162,6 +188,9 @@ impl Dispatch2<ZwpTextInputManagerV3, State> for Ud {
 impl Dispatch2<ZwpTextInputV3, State> for Ud {
     fn event(&self, st: &mut State, _: &ZwpTextInputV3, ev: zwp_text_input_v3::Event, _: &Connection, _: &QueueHandle<State>) {
         use zwp_text_input_v3::Event as E;
+        if log_on() {
+            eprintln!("wdock-ime: {ev:?}");
+        }
         let Some(ime) = st.ime.as_mut() else { return };
         match ev {
             E::Enter { surface } => ime.focused = &surface == st.layer.wl_surface(),

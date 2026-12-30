@@ -363,7 +363,9 @@ impl State {
                 self.apply_layer();
             }
             Action::EditConfig => {
-                let _ = std::process::Command::new("xdg-open").arg(config::path()).spawn();
+                if let Ok(c) = std::process::Command::new("xdg-open").arg(config::path()).spawn() {
+                    apps::reap(c);
+                }
             }
             Action::Power(p) => start::power(p),
             Action::Quit => self.exit = true,
@@ -720,9 +722,6 @@ fn apply_theme(ctx: &egui::Context, cfg: &Config) {
 
 fn main() {
     w11ui::i18n::set(&w11ui::i18n::detect(&["en", "vi"]));
-    // tiến trình con (app được chạy) tự được dọn khi thoát, không thành zombie
-    // SAFETY: đặt handler mặc định của tín hiệu, trước khi có luồng nào.
-    unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
 
     if std::env::args().any(|a| a == "--toggle-start") {
         if let Err(e) = toggle_start_remote() {
@@ -1218,6 +1217,9 @@ impl KeyboardHandler for State {
     fn enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32, _: &[u32], _: &[Keysym]) {}
     fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: &wl_surface::WlSurface, _: u32) {}
     fn press_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, ev: KeyEvent) {
+        if ime::log_on() {
+            eprintln!("wdock-ime: key {:?} utf8={:?}", ev.keysym, ev.utf8);
+        }
         self.key(&ev, true, false);
     }
     fn repeat_key(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_keyboard::WlKeyboard, _: u32, ev: KeyEvent) {

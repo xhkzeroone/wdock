@@ -111,6 +111,10 @@ impl Start {
         self.open = !self.open;
         if self.open {
             self.query.clear();
+            // WDOCK_QUERY: điền sẵn ô tìm kiếm (để thử hiển thị chữ)
+            if let Ok(q) = std::env::var("WDOCK_QUERY") {
+                self.query = q;
+            }
             self.opened_at = Some(Instant::now());
             self.power_menu = false;
             self.jump = None;
@@ -473,8 +477,9 @@ pub fn power(p: Power) {
             .is_ok_and(|s| s.success())
     };
     let run = |args: &[&str]| {
-        if let Err(e) = Command::new(args[0]).args(&args[1..]).spawn() {
-            eprintln!("wdock: {}: {e}", args.join(" "));
+        match Command::new(args[0]).args(&args[1..]).spawn() {
+            Ok(c) => crate::apps::reap(c),
+            Err(e) => eprintln!("wdock: {}: {e}", args.join(" ")),
         }
     };
     match p {
@@ -512,3 +517,4 @@ mod tests {
         assert_eq!(score(&a, "zzz"), None);
     }
 }
+
