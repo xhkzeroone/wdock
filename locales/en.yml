@@ -66,6 +66,8 @@ set:
   behavior: Behavior
   genie: Genie minimize (macOS)
   genie_desc: "Windows bend and pour into their dock icon; off uses KDE's Squash"
+  genie_ms: Genie duration
+  genie_ms_desc: "Default %{n} ms; Animation speed still scales it (×2 halves it)"
   open_close: Open and close animation
   open_close_desc: How app windows appear and disappear
   fx_scale: Zoom

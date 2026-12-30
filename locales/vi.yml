@@ -66,6 +66,8 @@ set:
   behavior: Hoạt động
   genie: Thu nhỏ kiểu Genie (macOS)
   genie_desc: "Cửa sổ uốn cong rồi hút vào icon trên dock; tắt thì dùng Squash của KDE"
+  genie_ms: Thời lượng Genie
+  genie_ms_desc: "Mặc định %{n} ms; vẫn nhân theo Tốc độ hiệu ứng (×2 thì còn một nửa)"
   open_close: Hiệu ứng mở/đóng app
   open_close_desc: Cách cửa sổ app hiện ra và biến mất
   fx_scale: Phóng

@@ -13,6 +13,7 @@ const GENIE_ID: &str = "wdock-genie";
 const OPEN_CLOSE_ID: &str = "wdock-open-close";
 const SPEED_ID: &str = "wdock-anim-speed";
 const FALL_ID: &str = "wdock-fall-apart";
+const GENIE_MS_ID: &str = "wdock-genie-ms";
 
 /// Đóng bảng: lần mở sau hỏi lại KWin (có thể đã đổi trong System Settings).
 pub fn forget(ctx: &egui::Context) {
@@ -21,6 +22,7 @@ pub fn forget(ctx: &egui::Context) {
         d.remove::<Option<&'static str>>(egui::Id::unique(OPEN_CLOSE_ID));
         d.remove::<Option<f32>>(egui::Id::unique(SPEED_ID));
         d.remove::<Option<bool>>(egui::Id::unique(FALL_ID));
+        d.remove::<f32>(egui::Id::unique(GENIE_MS_ID));
     });
 }
 
@@ -297,6 +299,21 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                         if toggle(ui, &mut on).changed() {
                             crate::kwin::set_genie(on);
                             ui.ctx().data_mut(|d| d.insert_temp(id, Some(on)));
+                        }
+                    });
+                }
+                // chỉ khi Genie đang bật (đọc lại: công tắc vừa gạt ở trên có thể đã đổi)
+                if ui.ctx().data(|d| d.get_temp::<Option<bool>>(id)) == Some(Some(true)) {
+                    let id = egui::Id::unique(GENIE_MS_ID);
+                    let mut ms = ui.ctx().data_mut(|d| *d.get_temp_mut_or_insert_with(id, || crate::kwin::genie_ms() as f32));
+                    c.row(ui, &t!("set.genie_ms"), Some(&t!("set.genie_ms_desc", n = crate::kwin::GENIE_DEFAULT_MS)), |ui| {
+                        let r = slider(ui, &mut ms, 100.0..=2000.0, 50.0, |x| format!("{x:.0} ms"));
+                        if r.changed() {
+                            ui.ctx().data_mut(|d| d.insert_temp(id, ms));
+                        }
+                        // ghi khi thả tay: mỗi lần ghi KWin nạp lại hiệu ứng
+                        if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                            crate::kwin::set_genie_ms(ms as u32);
                         }
                     });
                 }

@@ -106,3 +106,30 @@ pub fn fall_apart() -> Option<bool> {
 pub fn set_fall_apart(on: bool) {
     if on { apply(Some("fallapart"), &[]) } else { apply(None, &["fallapart"]) }
 }
+
+/// Thời lượng mặc định của Magic Lamp khi kwinrc để 0.
+pub const GENIE_DEFAULT_MS: u32 = 250;
+
+/// Thời lượng gốc của Genie (ms, trước khi nhân hệ số tốc độ chung): `[Effect-magiclamp]
+/// AnimationDuration`, 0 nghĩa là mặc định 250.
+pub fn genie_ms() -> u32 {
+    std::process::Command::new("kreadconfig6")
+        .args(["--file", "kwinrc", "--group", "Effect-magiclamp", "--key", "AnimationDuration", "--default", "0"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
+        .filter(|&ms| ms > 0)
+        .unwrap_or(GENIE_DEFAULT_MS)
+}
+
+/// Ghi kwinrc rồi bảo KWin đọc lại cấu hình của Magic Lamp: đổi ngay.
+pub fn set_genie_ms(ms: u32) {
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("kwriteconfig6")
+            .args(["--file", "kwinrc", "--group", "Effect-magiclamp", "--key", "AnimationDuration", &ms.to_string()])
+            .status();
+        if let Ok(c) = Connection::session() {
+            let _ = call::<()>(&c, "reconfigureEffect", GENIE);
+        }
+    });
+}
