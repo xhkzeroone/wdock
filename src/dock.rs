@@ -378,6 +378,9 @@ impl Dock {
         let start_cell = all_cells[0];
         let cells: Vec<Rect> = all_cells[1..].to_vec();
         let start_scale = scale[0];
+        // vùng nhận chuột của một ô: cả ô, và phần icon phóng to tràn lên trên thanh (đáy icon giữ
+        // nguyên, nên đỉnh nó ở tâm ô + icon/2 − icon × độ to)
+        let hit = |r: Rect, s: f32| r.with_min_y(r.top().min(r.center().y + m.icon / 2.0 - m.icon * s));
         let scale: Vec<f32> = scale[1..].to_vec();
         #[cfg(test)]
         {
@@ -438,7 +441,7 @@ impl Dock {
         let bar_resp = self.menu.is_none().then(|| ui.interact(bar, Id::unique("bar"), Sense::click()));
         let mut hovered_item = None;
         // nút Start
-        let sresp = ui.interact(start_cell, Id::unique("start_btn"), Sense::click());
+        let sresp = ui.interact(hit(start_cell, start_scale), Id::unique("start_btn"), Sense::click());
         let spressed = sresp.is_pointer_button_down_on();
         let shl = ctx.animate_bool_with_time(Id::unique("hl_start"), cfg.hover.highlights() && (sresp.hovered() || spressed || self.start.open), 0.12);
         if shl > 0.0 {
@@ -475,7 +478,7 @@ impl Dock {
         let hl_slots: Vec<egui::layers::ShapeIdx> = items.iter().map(|_| painter.add(egui::Shape::Noop)).collect();
         for (i, it) in items.iter().enumerate() {
             let r = cells[i];
-            let resp = ui.interact(r, Id::unique(("cell", &it.key)), if it.pinned { Sense::click_and_drag() } else { Sense::click() });
+            let resp = ui.interact(hit(r, scale[i]), Id::unique(("cell", &it.key)), if it.pinned { Sense::click_and_drag() } else { Sense::click() });
             let pressed = resp.is_pointer_button_down_on();
             if resp.hovered() && self.menu.is_none() {
                 hovered_item = Some(i);
