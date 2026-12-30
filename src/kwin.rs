@@ -92,3 +92,17 @@ pub fn set_anim_factor(f: f32) {
             .status();
     });
 }
+
+/// Fall Apart: cửa sổ vỡ thành mảnh khi đóng; chạy cùng hiệu ứng mở/đóng (nó giữ phần đóng).
+/// `None` khi không chạy trên KWin.
+pub fn fall_apart() -> Option<bool> {
+    let c = Connection::session().ok()?;
+    if !supported(&c, "fallapart") {
+        return None;
+    }
+    call(&c, "isEffectLoaded", "fallapart").ok()
+}
+
+pub fn set_fall_apart(on: bool) {
+    if on { apply(Some("fallapart"), &[]) } else { apply(None, &["fallapart"]) }
+}

@@ -71,6 +71,8 @@ set:
   fx_scale: Phóng
   fx_glide: Trượt
   fx_fade: Mờ dần
+  fall_apart: Vỡ vụn khi đóng app
+  fall_apart_desc: Cửa sổ vỡ thành từng mảnh rồi rơi xuống khi đóng
   anim_speed: Tốc độ hiệu ứng
   anim_speed_desc: "Cho mọi hiệu ứng của KDE; ×1 là mặc định, nhỏ hơn là chậm hơn"
   margin: Cách mép màn hình
