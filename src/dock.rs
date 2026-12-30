@@ -444,19 +444,14 @@ impl Dock {
         let sresp = ui.interact(hit(start_cell, start_scale), Id::unique("start_btn"), Sense::click());
         let spressed = sresp.is_pointer_button_down_on();
         let shl = ctx.animate_bool_with_time(Id::unique("hl_start"), cfg.hover.highlights() && (sresp.hovered() || spressed || self.start.open), 0.12);
-        if shl > 0.0 {
-            // như nền tô của icon app: icon phóng to thì nền cao lên (đáy giữ nguyên) và rộng ra
-            // theo icon, không thì icon Start (tấm kính kín gần cả ô) che mất nền
-            let inner = start_cell.shrink(2.0);
-            let grow = (m.icon * start_scale - m.icon).max(0.0);
-            let w = inner.width().max(m.icon * start_scale + 8.0);
-            let hr = Rect::from_min_max(pos2(inner.center().x - w / 2.0, inner.top() - grow), pos2(inner.center().x + w / 2.0, inner.bottom()));
-            let c = if spressed { col.subtle_pressed } else { col.subtle_hover };
-            painter.rect_filled(hr, CornerRadius::same((rad * 0.6).round() as u8), c.gamma_multiply(shl));
-        }
         let sz = m.icon * start_scale * if spressed { 0.92 } else { 1.0 };
         let sc = pos2(start_cell.center().x, start_cell.center().y + m.icon / 2.0 - sz / 2.0);
         let sir = Rect::from_center_size(sc, vec2(sz, sz));
+        if shl > 0.0 {
+            // như nền tô của icon app: theo khung icon, lớn theo icon khi phóng to
+            let c = if spressed { col.subtle_pressed } else { col.subtle_hover };
+            painter.add(highlight_shape(ctx, sir, tex_px, c.gamma_multiply(shl)));
+        }
         painter.add(plate_tile(ctx, sir, tex_px, &col, cfg));
         start::paint_start(ctx, &painter, sir, tex_px, spressed);
         if sresp.clicked() {
@@ -484,17 +479,14 @@ impl Dock {
                 hovered_item = Some(i);
             }
             // tô nền khi trỏ (kiểu Windows 11, nếu bật): mờ dần vào / ra, không nhảy cục
-            let inner = r.shrink(2.0);
             // icon
             let isz = m.icon * scale[i] * if pressed { 0.92 } else { 1.0 };
             let hl = ctx.animate_bool_with_time(Id::unique(("hl", &it.key)), cfg.hover.highlights() && (resp.hovered() || pressed) && self.drag.is_none(), 0.12);
             if hl > 0.0 {
                 let c = if pressed { col.subtle_pressed } else { col.subtle_hover };
-                // icon phóng to: nền tô cao lên (đáy giữ nguyên) và rộng ra theo icon
-                let grow = (m.icon * scale[i] - m.icon).max(0.0);
-                let w = inner.width().max(m.icon * scale[i] + 8.0);
-                let hr = Rect::from_min_max(pos2(inner.center().x - w / 2.0, inner.top() - grow), pos2(inner.center().x + w / 2.0, inner.bottom()));
-                painter.set(hl_slots[i], egui::epaint::RectShape::filled(hr, CornerRadius::same((rad * 0.6).round() as u8), c.gamma_multiply(hl)));
+                // theo khung icon (chỗ icon đứng yên: không nảy theo khi app đang mở), lớn theo icon
+                let hir = Rect::from_center_size(pos2(r.center().x, r.center().y + m.icon / 2.0 - isz / 2.0), vec2(isz, isz));
+                painter.set(hl_slots[i], highlight_shape(ctx, hir, tex_px, c.gamma_multiply(hl)));
             }
             // đáy icon giữ nguyên, phần to thêm mọc lên trên
             // icon ở đúng giữa thanh (gạch báo nằm trong khoảng trống bên dưới, không đẩy icon lên)
@@ -517,7 +509,8 @@ impl Dock {
             paint_icon(ctx, &painter, ir, it.icon.as_deref(), &it.key, tex_px, dark);
             if pressed {
                 // bấm giữ: icon tối đi một chút
-                painter.rect_filled(ir, CornerRadius::same((isz * 0.2) as u8), Color32::from_black_alpha(50));
+                let (fr, frad) = plate_frame(ctx, ir, tex_px);
+                painter.rect_filled(fr, CornerRadius::same(frad.round() as u8), Color32::from_black_alpha(50));
             }
             // vạch báo: có cửa sổ = gạch ngắn xám, đang chọn = gạch dài màu nhấn, cần chú ý = cam
             if !it.windows.is_empty() && self.drag != Some(i) {
@@ -813,14 +806,26 @@ pub fn paint_icon(ctx: &egui::Context, painter: &egui::Painter, r: Rect, icon: O
 /// điểm; icon khác kiểu (tròn, hình tự do) đứng trên nền này nên vẫn cùng một bộ. Cỡ tấm nền lấy
 /// đúng như icon Start được vẽ (bỏ viền trong suốt, cân theo diện tích) nên theo sát mọi cỡ icon.
 pub fn plate_tile(ctx: &egui::Context, ir: Rect, tex_px: u32, col: &tokens::Colors, cfg: &Config) -> egui::Shape {
-    let plate = Rect::from_center_size(ir.center(), ir.size() * plate_scale(ctx, tex_px));
-    let r = plate.expand(1.0);
-    let radius = plate.width().min(plate.height()) * 40.0 / 208.0 + 1.0;
+    let (r, radius) = plate_frame(ctx, ir, tex_px);
     if cfg.style == Style::Glass {
         let dark = ctx.global_style().visuals.dark_mode;
         return glass::shape(r, radius, &Glass { dark, tint: if dark { 0.18 } else { 0.30 }, pointer: None, strength: 0.7 });
     }
     egui::Shape::Rect(egui::epaint::RectShape::new(r, CornerRadius::same(radius.round() as u8), col.subtle_hover, Stroke::new(1.0, col.stroke_hairline), StrokeKind::Inside))
+}
+
+/// Khung của icon trong ô `ir`: hình chữ nhật và bán kính bo góc (như tấm nền icon Start, to hơn
+/// nó 1 điểm mỗi bên).
+pub fn plate_frame(ctx: &egui::Context, ir: Rect, tex_px: u32) -> (Rect, f32) {
+    let plate = Rect::from_center_size(ir.center(), ir.size() * plate_scale(ctx, tex_px));
+    (plate.expand(1.0), plate.width().min(plate.height()) * 40.0 / 208.0 + 1.0)
+}
+
+/// Nền tô khi trỏ vào icon: đúng hình khung icon, rộng hơn `HL_PAD` mỗi bên, bo góc đồng tâm.
+const HL_PAD: f32 = 4.0;
+fn highlight_shape(ctx: &egui::Context, ir: Rect, tex_px: u32, fill: Color32) -> egui::epaint::RectShape {
+    let (r, radius) = plate_frame(ctx, ir, tex_px);
+    egui::epaint::RectShape::filled(r.expand(HL_PAD), CornerRadius::same((radius + HL_PAD).round() as u8), fill)
 }
 
 /// Cỡ tấm nền icon Start so với ô icon (như `paint_uri` cân nó). Không icon nào vẽ to hơn cỡ này,
