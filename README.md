@@ -11,15 +11,50 @@ EGL, and it follows windows through the compositor's own Wayland protocol.
 
 GNOME (Mutter) has no layer-shell, so wdock does not run there.
 
-- Pinned apps and running apps (grouped by their `.desktop` file), with a separator between them.
+### Dock
+
+- Pinned apps and running apps (grouped by their `.desktop` file), with a separator between them
+  and, optionally, one after the Start button.
+- The frame never moves: the icon under the pointer grows upward out of the bar and the effect
+  spreads to its neighbours with spring physics. Hover effect: grow, highlight, both or none.
+- Icons are normalised: transparent margins in the icon theme are trimmed and sizes are balanced
+  by visible area, so round, square and sparse icons look the same size.
 - Click: open the app; one window → raise it, or minimize it when it is already active; several
   windows → raise the last used, click again to cycle. Middle click: new window.
-- Right click on an icon: its windows, New window, Pin / Unpin, Close. Right click on the bar:
-  auto-hide, reserve space, show running apps, magnify, icon size, edit config, quit.
-- Drag a pinned icon to reorder it. Icons magnify under the pointer; launching icons bounce until
-  their window shows up; minimizing flies to the icon.
-- Light / dark theme and accent colour from `kdeglobals`; fractional scaling.
+- Launching icons bounce like on macOS (gravity hops, a small squash on landing) until the app
+  opens a new window; apps started from the Start menu get a temporary cell while they load.
+- Pointing at a running app shows live thumbnails of its windows (KWin screencast over PipeWire),
+  with a close button on each; clicking an icon hides the preview until the pointer leaves it.
+- Right click on an icon: its windows, New window, Pin / Unpin, Close, Dock settings. Right click on
+  the bar or the Start button: Dock settings, edit config, quit.
+- Drag a pinned icon to reorder it. Minimizing flies to the icon.
+- Glass bar with background blur (`ext-background-effect`), light / dark theme and accent colour
+  from `kdeglobals`, fractional scaling.
+- One screen, chosen by the compositor or by name, or every screen at once; follows monitors being
+  plugged in and out.
 - English and Vietnamese (`APP_LANG=vi`).
+
+### Start menu
+
+- Search as you type, diacritics ignored (`trinh duyet` finds *Trình duyệt*); typing Vietnamese
+  works with fcitx5 / ibus through `text-input-v3`, including engines that rewrite text in place
+  (Unikey, Bamboo, Areca, Lotus).
+- All apps in a grid with an `# A–Z` index beside it: point at a letter and it magnifies and the
+  grid scrolls to the first app of that letter (Enter opens it).
+- Right click an app to pin it; user name and a power menu (lock, sleep, sign out, restart, shut
+  down) in the footer.
+
+### Settings
+
+Right click the bar → **Dock settings**. Changes apply live and are saved when the panel closes:
+
+| Group | Options |
+|---|---|
+| Look | icon size, corner radius, background opacity, blur, divider after Start, theme |
+| Hover | effect (grow / highlight / both / none), magnification, window previews |
+| Behavior | screen, show running apps, auto-hide, reserve space, gap between maximized windows and the dock, distance from the screen edge |
+
+**Restore defaults** resets everything except the pinned apps and the chosen screen.
 
 ## Build, run, install
 
@@ -52,20 +87,42 @@ edits by hand are picked up within a second):
 {
   "pinned": ["fexplorer.desktop", "firefox.desktop", "wterminal.desktop"],
   "icon_size": 32.0,
-  "magnify": 1.3,
-  "hover": "grow",
+  "magnify": 1.6,
+  "hover": "both",
   "radius": 12.0,
   "opacity": 0.72,
-  "blur": true,
+  "blur": false,
   "previews": true,
-  "margin": 6.0,
+  "start_divider": false,
+  "margin": 3.0,
   "reserve_space": true,
+  "window_gap": 1.0,
   "autohide": false,
   "show_running": true,
-  "dark": null
+  "dark": null,
+  "output": ""
 }
 ```
 
 All of it can also be changed live from the bar's right-click menu → Dock settings.
-`hover` is `grow`, `highlight`, `both` or `none`; `blur` needs a compositor with
-`ext-background-effect` (KWin 6.5+); `dark` null follows KDE.
+
+| Key | Meaning |
+|---|---|
+| `hover` | `grow`, `highlight`, `both` or `none` |
+| `magnify` | size of the pointed icon, 1.05–1.6 |
+| `blur` | needs a compositor with `ext-background-effect` (KWin 6.5+) |
+| `window_gap` | space kept between maximized windows and the dock (with `reserve_space`) |
+| `margin` | distance from the bottom edge of the screen |
+| `dark` | `null` follows KDE, `true` / `false` forces dark / light |
+| `output` | `""` lets the compositor choose, `"all"` shows a dock on every screen, or a connector name such as `"HDMI-A-1"` |
+
+With `"output": "all"` one dock runs per screen (`wdock --output NAME --child`); the Super key
+opens the Start menu of the dock on the first screen.
+
+## Debugging
+
+| Variable | Effect |
+|---|---|
+| `WDOCK_TRACE=1` | prints frames per second while drawing and the blur region |
+| `WDOCK_OPEN=start` / `settings` | opens the Start menu or the settings panel at startup |
+| `WDOCK_PREVIEW_TEST=1` | captures every window, to test the screencast → PipeWire path |
