@@ -60,11 +60,7 @@ set:
   light: Sáng
   dark: Tối
   hover: Khi trỏ chuột
-  hover_effect: Hiệu ứng
-  grow: Phóng to
-  highlight: Tô nền
-  both: Cả hai
-  none: Không
+  grow: Phóng to icon
   magnify: Phóng tới
   previews: Xem trước cửa sổ
   behavior: Hoạt động

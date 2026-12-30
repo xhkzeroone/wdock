@@ -34,7 +34,8 @@ pub struct Config {
     pub style: Style,
     /// Rê lên app đang chạy thì hiện ảnh các cửa sổ của nó.
     pub previews: bool,
-    /// Cách báo icon đang được trỏ.
+    /// Icon đang được trỏ có phóng to không (Grow / Both: có). Nền tô theo khung icon thì luôn có;
+    /// Highlight / None giữ lại để đọc được cấu hình cũ.
     pub hover: Hover,
     /// Khoảng trống giữa cửa sổ phóng to và dock (khi chừa chỗ), điểm.
     pub window_gap: f32,
@@ -72,9 +73,6 @@ pub enum Hover {
 impl Hover {
     pub fn grows(self) -> bool {
         matches!(self, Hover::Grow | Hover::Both)
-    }
-    pub fn highlights(self) -> bool {
-        matches!(self, Hover::Highlight | Hover::Both)
     }
 }
 

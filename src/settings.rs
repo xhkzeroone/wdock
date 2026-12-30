@@ -231,12 +231,11 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
             });
 
             section(ui, t!("set.hover"), |ui, c| {
-                c.row(ui, &t!("set.hover_effect"), None, |ui| {
-                    segmented(
-                        ui,
-                        &mut cfg.hover,
-                        &[(Hover::Grow, t!("set.grow")), (Hover::Highlight, t!("set.highlight")), (Hover::Both, t!("set.both")), (Hover::None, t!("set.none"))],
-                    );
+                // nền tô theo khung icon luôn có; chỉ chọn có phóng to hay không
+                c.row(ui, &t!("set.grow"), None, |ui| {
+                    let mut g = cfg.hover.grows();
+                    toggle(ui, &mut g);
+                    cfg.hover = if g { Hover::Both } else { Hover::Highlight };
                 });
                 if cfg.hover.grows() {
                     c.row(ui, &t!("set.magnify"), None, |ui| slider(ui, &mut cfg.magnify, 1.05..=2.5, 0.05, |x| format!("×{x:.2}")));

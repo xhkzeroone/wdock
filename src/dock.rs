@@ -412,10 +412,10 @@ impl Dock {
         let rad = cfg.radius.min(m.bar_h / 2.0);
         let radius = CornerRadius::same(rad.round() as u8);
         if hide < 0.999 {
-            // bóng mềm, không lệch xuống: bóng lệch dưới lố ra ngoài mép màn hình (dock chỉ cách mép
-            // vài điểm) bị cắt thành một vạch thẳng ở đáy
+            // bóng mềm, chỉ ở trên và hai bên: phần bóng dưới đáy thanh rơi vào khe vài điểm sát mép
+            // màn hình, bị cắt thành một vạch tối chạy dọc mép
             let shadow = egui::Shadow { offset: [0, 0], blur: (m.margin.min(10.0) * 1.6) as u8, spread: 0, color: Color32::from_black_alpha(if dark { 70 } else { 28 }) };
-            painter.add(shadow.as_shape(bar, radius));
+            painter.with_clip_rect(painter.clip_rect().intersect(Rect::everything_above(bar.bottom() - 1.0))).add(shadow.as_shape(bar, radius));
             paint_glass(&painter, bar, rad, dark, &col, cfg);
             let divider = |sx: f32| {
                 let sx = sx.round() + 0.5;
@@ -443,7 +443,7 @@ impl Dock {
         // nút Start
         let sresp = ui.interact(hit(start_cell, start_scale), Id::unique("start_btn"), Sense::click());
         let spressed = sresp.is_pointer_button_down_on();
-        let shl = ctx.animate_bool_with_time(Id::unique("hl_start"), cfg.hover.highlights() && (sresp.hovered() || spressed || self.start.open), 0.12);
+        let shl = ctx.animate_bool_with_time(Id::unique("hl_start"), sresp.hovered() || spressed || self.start.open, 0.12);
         let sz = m.icon * start_scale * if spressed { 0.92 } else { 1.0 };
         let sc = pos2(start_cell.center().x, start_cell.center().y + m.icon / 2.0 - sz / 2.0);
         let sir = Rect::from_center_size(sc, vec2(sz, sz));
@@ -481,7 +481,7 @@ impl Dock {
             // tô nền khi trỏ (kiểu Windows 11, nếu bật): mờ dần vào / ra, không nhảy cục
             // icon
             let isz = m.icon * scale[i] * if pressed { 0.92 } else { 1.0 };
-            let hl = ctx.animate_bool_with_time(Id::unique(("hl", &it.key)), cfg.hover.highlights() && (resp.hovered() || pressed) && self.drag.is_none(), 0.12);
+            let hl = ctx.animate_bool_with_time(Id::unique(("hl", &it.key)), (resp.hovered() || pressed) && self.drag.is_none(), 0.12);
             if hl > 0.0 {
                 let c = if pressed { col.subtle_pressed } else { col.subtle_hover };
                 // theo khung icon (chỗ icon đứng yên: không nảy theo khi app đang mở), lớn theo icon

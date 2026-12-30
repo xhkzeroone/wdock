@@ -60,11 +60,7 @@ set:
   light: Light
   dark: Dark
   hover: Hover
-  hover_effect: Effect
-  grow: Grow
-  highlight: Highlight
-  both: Both
-  none: None
+  grow: Magnify icons
   magnify: Grow to
   previews: Window previews
   behavior: Behavior
