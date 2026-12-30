@@ -207,8 +207,17 @@ impl Metrics {
 
     /// Dải dưới cùng có thể đổi khi không có menu: thanh, icon phóng to, tooltip, khung xem trước.
     pub fn active_height(&self, c: &Config) -> f32 {
-        let grow = self.icon * (c.magnify - 1.0);
-        self.margin + self.bar_h + grow.max(230.0) + 24.0
+        // khung xem trước (~200 điểm) nằm trên icon phóng to hết cỡ
+        self.margin + self.bar_h + self.lift(c) + 230.0 + 24.0
+    }
+
+    /// Icon phóng to hết cỡ tràn lên trên thanh bao nhiêu: tooltip và khung xem trước đặt trên
+    /// mức này để không bị icon đè (cố định theo cấu hình, không nhảy theo độ to lúc này).
+    pub fn lift(&self, c: &Config) -> f32 {
+        // icon nằm giữa ô theo chiều dọc, đáy giữ nguyên khi to lên: đỉnh icon to hết cỡ cách đỉnh
+        // thanh (đỉnh ô − pad) = icon × magnify − icon/2 − ô/2 − pad
+        let mag = if c.hover.grows() { c.magnify.max(1.0) } else { 1.0 };
+        (self.icon * mag - self.icon / 2.0 - self.cell / 2.0 - self.pad).max(0.0)
     }
 
     /// Phần dock chiếm chỗ ở cạnh dưới màn hình.
@@ -604,7 +613,7 @@ impl Dock {
                     [w] if !w.title.is_empty() && w.title != it.name => format!("{}\n{}", it.name, w.title),
                     _ => it.name.clone(),
                 };
-                tooltip(&painter, cells[i], &text, dark, &col);
+                tooltip(&painter, cells[i], bar.top() - m.lift(cfg), &text, dark, &col);
             } else {
                 ctx.request_repaint_after(wait - (now - since));
             }
@@ -619,7 +628,7 @@ impl Dock {
             let since = ctx.data_mut(|d| *d.get_temp_mut_or_insert_with(Id::unique("tip_start"), || now));
             let wait = Duration::from_secs_f32(tokens::TOOLTIP_DELAY_S);
             if now - since >= wait {
-                tooltip(&painter, start_cell, &t!("start.button"), dark, &col);
+                tooltip(&painter, start_cell, bar.top() - m.lift(cfg), &t!("start.button"), dark, &col);
             } else {
                 ctx.request_repaint_after(wait - (now - since));
             }
@@ -635,7 +644,7 @@ impl Dock {
                     let it = &items[i];
                     // neo theo vị trí gốc của ô: không trôi khi hiệu ứng phóng to tắt dần
                     let ax = base_x(i + 1);
-                    let (panel, acts) = preview_panel(ctx, pos2(ax, bar.top() - 10.0), screen, it, thumbs, dark, &col, cfg);
+                    let (panel, acts) = preview_panel(ctx, pos2(ax, bar.top() - m.lift(cfg) - 10.0), screen, it, thumbs, dark, &col, cfg);
                     out.actions.extend(acts);
                     out.preview.extend(it.windows.iter().map(|w| w.key));
                     // vùng nối khung với ô (chỉ rộng bằng ô) để rê từ icon lên khung không bị đóng
@@ -956,11 +965,12 @@ pub fn paint_glass(painter: &egui::Painter, r: Rect, rad: f32, dark: bool, col: 
     painter.rect_stroke(r, radius, Stroke::new(1.0, col.stroke_hairline), StrokeKind::Inside);
 }
 
-fn tooltip(painter: &egui::Painter, cell: Rect, text: &str, dark: bool, col: &tokens::Colors) {
+/// Tooltip trên ô `cell`, đáy cách mức `top` (đỉnh icon phóng to hết cỡ, hay đỉnh ô) 10 điểm.
+fn tooltip(painter: &egui::Painter, cell: Rect, top: f32, text: &str, dark: bool, col: &tokens::Colors) {
     let font = FontId::proportional(tokens::TEXT_SMALL);
     let galley = painter.layout(text.to_string(), font, col.text_primary, 420.0);
     let size = galley.size() + vec2(16.0, 10.0);
-    let mut r = Rect::from_center_size(pos2(cell.center().x, cell.top() - 10.0 - size.y / 2.0), size);
+    let mut r = Rect::from_center_size(pos2(cell.center().x, top.min(cell.top()) - 10.0 - size.y / 2.0), size);
     let clip = painter.clip_rect().shrink(4.0);
     if r.left() < clip.left() {
         r = r.translate(vec2(clip.left() - r.left(), 0.0));
