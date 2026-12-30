@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Dock
+Comment=Windows 11 style dock for Wayland
+Exec=wdock
+Icon=user-desktop
+Terminal=false
+NoDisplay=true
+Categories=System;
+X-KDE-Wayland-Interfaces=org_kde_plasma_window_management,zkde_screencast_unstable_v1
+X-GNOME-Autostart-enabled=true

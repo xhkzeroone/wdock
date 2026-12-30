@@ -1,0 +1,67 @@
+dock:
+  new_window: Cửa sổ mới
+  open: Mở
+  pin: Ghim vào dock
+  unpin: Bỏ ghim khỏi dock
+  close: Đóng cửa sổ
+  close_all: Đóng mọi cửa sổ
+  windows: Cửa sổ
+  settings: Cài đặt dock…
+  autohide: Tự ẩn
+  reserve: Chừa chỗ cho dock
+  show_running: Hiện app đang chạy
+  magnify: Phóng to icon
+  size: Cỡ icon
+  small: Nhỏ
+  medium: Vừa
+  large: Lớn
+  edit_config: Sửa file cấu hình
+  quit: Thoát dock
+start:
+  button: Start
+  search: Nhập để tìm kiếm
+  all_apps: Mọi ứng dụng
+  results: Kết quả phù hợp nhất
+  none: Không tìm thấy ứng dụng
+power:
+  lock: Khoá máy
+  sleep: Ngủ
+  sign_out: Đăng xuất
+  restart: Khởi động lại
+  shut_down: Tắt máy
+set:
+  window_gap: Khoảng cách cửa sổ tới dock
+  window_gap_desc: Khoảng trống giữa cửa sổ phóng to và dock
+  on: Bật
+  off: Tắt
+  reset: Khôi phục mặc định
+  px: "%{n} px"
+  title: Cài đặt dock
+  start_divider: Vạch ngăn sau nút Start
+  blur_desc: Cho dock và các khung nổi; cần compositor hỗ trợ
+  previews_desc: Hiện ảnh cửa sổ khi trỏ vào app đang chạy
+  autohide_desc: Trượt xuống khi không dùng; chạm cạnh dưới để hiện lại
+  reserve_desc: Cửa sổ phóng to dừng phía trên dock
+  running_desc: App đang mở nhưng chưa ghim
+  screen: Hiện trên
+  screen_auto: Tự động
+  screen_all: Mọi màn hình
+  look: Giao diện
+  icon_size: Cỡ icon
+  radius: Bo góc
+  opacity: Độ đục của nền
+  blur: Làm mờ phía sau
+  theme: Màu
+  system: Theo hệ thống
+  light: Sáng
+  dark: Tối
+  hover: Khi trỏ chuột
+  hover_effect: Hiệu ứng
+  grow: Phóng to
+  highlight: Tô nền
+  both: Cả hai
+  none: Không
+  magnify: Phóng tới
+  previews: Xem trước cửa sổ
+  behavior: Hoạt động
+  margin: Cách mép màn hình

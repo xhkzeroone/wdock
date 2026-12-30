@@ -1,0 +1,67 @@
+dock:
+  new_window: New window
+  open: Open
+  pin: Pin to dock
+  unpin: Unpin from dock
+  close: Close window
+  close_all: Close all windows
+  windows: Windows
+  settings: Dock settings…
+  autohide: Auto-hide
+  reserve: Reserve space
+  show_running: Show running apps
+  magnify: Magnify icons
+  size: Icon size
+  small: Small
+  medium: Medium
+  large: Large
+  edit_config: Edit config file
+  quit: Quit dock
+start:
+  button: Start
+  search: Type here to search
+  all_apps: All apps
+  results: Best matches
+  none: No apps found
+power:
+  lock: Lock
+  sleep: Sleep
+  sign_out: Sign out
+  restart: Restart
+  shut_down: Shut down
+set:
+  window_gap: Gap above the dock
+  window_gap_desc: Space between maximized windows and the dock
+  on: "On"
+  off: "Off"
+  reset: Restore defaults
+  px: "%{n} px"
+  title: Dock settings
+  start_divider: Divider after Start
+  blur_desc: Dock and popups; needs compositor support
+  previews_desc: Show window thumbnails when pointing at a running app
+  autohide_desc: Slide away; touch the bottom edge to bring it back
+  reserve_desc: Maximized windows stop above the dock
+  running_desc: Apps that are open but not pinned
+  screen: Show on
+  screen_auto: Automatic
+  screen_all: All screens
+  look: Look
+  icon_size: Icon size
+  radius: Corner radius
+  opacity: Background opacity
+  blur: Blur what is behind
+  theme: Theme
+  system: System
+  light: Light
+  dark: Dark
+  hover: Hover
+  hover_effect: Effect
+  grow: Grow
+  highlight: Highlight
+  both: Both
+  none: None
+  magnify: Grow to
+  previews: Window previews
+  behavior: Behavior
+  margin: Distance from the edge

@@ -1,0 +1,266 @@
+//! Bảng cài đặt của dock (chuột phải lên chỗ trống của thanh → Cài đặt dock). Kiểu trang Cài đặt
+//! của Fluent: các nhóm là thẻ (card) bo góc, mỗi dòng một tuỳ chọn (tên, mô tả ngắn, điều khiển
+//! bên phải), công tắc gạt cho bật / tắt. Đổi gì thấy ngay; đóng bảng thì lưu vào `config.json`.
+
+use egui::{pos2, vec2, Color32, CornerRadius, FontId, Response, RichText, Sense, Stroke, StrokeKind, Ui};
+use w11ui::{icons, tokens};
+
+use crate::config::{Config, Hover};
+
+const W: f32 = 404.0;
+const ROW_H: f32 = 46.0;
+
+/// Một thẻ: các dòng cách nhau bằng vạch mảnh.
+struct Card {
+    rows: usize,
+}
+
+impl Card {
+    fn row(&mut self, ui: &mut Ui, label: &str, desc: Option<&str>, add: impl FnOnce(&mut Ui)) {
+        let col = tokens::colors(ui.visuals());
+        if self.rows > 0 {
+            let y = ui.cursor().top();
+            let r = ui.max_rect();
+            ui.painter().line_segment([pos2(r.left() - 14.0, y), pos2(r.right() + 14.0, y)], Stroke::new(1.0, col.stroke_divider));
+        }
+        self.rows += 1;
+        ui.horizontal(|ui| {
+            ui.set_min_height(if desc.is_some() { ROW_H + 8.0 } else { ROW_H });
+            ui.vertical(|ui| {
+                ui.add_space(if desc.is_some() { 8.0 } else { 13.0 });
+                ui.label(RichText::new(label).color(col.text_primary));
+                if let Some(d) = desc {
+                    ui.add_space(-2.0);
+                    ui.label(RichText::new(d).color(col.text_secondary).size(tokens::TEXT_CAPTION));
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
+        });
+    }
+}
+
+/// Một nhóm: tiêu đề nhỏ phía trên, rồi thẻ chứa các dòng.
+fn section(ui: &mut Ui, title: String, body: impl FnOnce(&mut Ui, &mut Card)) {
+    let dark = ui.visuals().dark_mode;
+    let col = tokens::colors(ui.visuals());
+    ui.add_space(14.0);
+    ui.label(RichText::new(title).font(FontId::new(tokens::TEXT_BODY, w11ui::style::bold())).color(col.text_primary));
+    ui.add_space(6.0);
+    let fill = if dark { Color32::from_white_alpha(9) } else { Color32::from_white_alpha(190) };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, col.stroke_hairline))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(14, 0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            body(ui, &mut Card { rows: 0 });
+        });
+}
+
+/// Công tắc gạt kiểu Fluent (40×20): tắt = viền rỗng, bật = nền màu nhấn; núm trượt mượt.
+fn toggle(ui: &mut Ui, on: &mut bool) -> Response {
+    let (r, mut resp) = ui.allocate_exact_size(vec2(40.0, 20.0), Sense::click());
+    // chữ trạng thái bên trái công tắc (đứng trước trong right_to_left = nằm bên trái)
+    let col0 = tokens::colors(ui.visuals());
+    ui.add_space(4.0);
+    let label = ui.add(egui::Label::new(RichText::new(if *on { t!("set.on") } else { t!("set.off") }).color(col0.text_primary)).sense(Sense::click()));
+    if label.clicked() {
+        resp.flags.insert(egui::response::Flags::CLICKED);
+    }
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let col = tokens::colors(ui.visuals());
+    let t = ui.ctx().animate_bool_with_time(resp.id, *on, 0.12);
+    let p = ui.painter();
+    let radius = CornerRadius::same(10);
+    if *on {
+        let fill = if resp.is_pointer_button_down_on() {
+            col.accent_pressed
+        } else if resp.hovered() {
+            col.accent_hover
+        } else {
+            col.accent
+        };
+        p.rect(r, radius, fill, Stroke::NONE, StrokeKind::Inside);
+    } else {
+        let fill = if resp.hovered() { col.subtle_hover } else { Color32::TRANSPARENT };
+        p.rect(r, radius, fill, Stroke::new(1.0, col.text_secondary), StrokeKind::Inside);
+    }
+    let grow = if resp.hovered() { 1.0 } else { 0.0 };
+    let knob_r = 5.0 + t + grow;
+    let x = egui::lerp((r.left() + 10.0)..=(r.right() - 10.0), t);
+    let knob = if *on { col.on_accent } else { col.text_secondary };
+    p.circle_filled(pos2(x, r.center().y), knob_r, knob);
+    resp
+}
+
+fn slider(ui: &mut Ui, v: &mut f32, range: std::ops::RangeInclusive<f32>, step: f64, fmt: impl Fn(f64) -> String) {
+    let col = tokens::colors(ui.visuals());
+    // giá trị ở bên phải, cột cố định: thanh trượt không nhảy khi số đổi độ dài
+    let text = fmt(*v as f64);
+    let (r, _) = ui.allocate_exact_size(vec2(44.0, 20.0), Sense::hover());
+    ui.painter().text(r.right_center(), egui::Align2::RIGHT_CENTER, text, FontId::proportional(tokens::TEXT_BODY), col.text_secondary);
+    ui.spacing_mut().slider_width = 140.0;
+    let vis = &mut ui.style_mut().visuals;
+    vis.handle_shape = egui::style::HandleShape::Circle;
+    // phần đã kéo tô màu nhấn (Fluent), núm sáng
+    vis.selection.bg_fill = col.accent;
+    ui.add(egui::Slider::new(v, range).step_by(step).show_value(false).trailing_fill(true));
+}
+
+fn px(x: f64) -> String {
+    t!("set.px", n = format!("{x:.0}"))
+}
+
+/// Nút chọn một trong vài giá trị, kiểu segmented control.
+fn segmented<V: PartialEq + Copy>(ui: &mut Ui, cur: &mut V, opts: &[(V, String)]) {
+    let col = tokens::colors(ui.visuals());
+    // không có khung bọc ngoài: chỉ các nút, nút đang chọn nổi lên và có vạch nhấn
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        // right_to_left: thêm ngược để hiện đúng thứ tự
+        for (v, label) in opts.iter().rev() {
+            let on = *cur == *v;
+            let text = RichText::new(label).color(if on { col.text_primary } else { col.text_secondary });
+            let b = egui::Button::new(text)
+                .fill(if on { col.surface_field } else { Color32::TRANSPARENT })
+                .stroke(if on { Stroke::new(1.0, col.stroke_hairline) } else { Stroke::NONE })
+                .corner_radius(CornerRadius::same(4))
+                .min_size(vec2(0.0, 26.0));
+            let r = ui.add(b);
+            if on {
+                let w = 14.0;
+                let y = r.rect.bottom() - 2.5;
+                ui.painter().line_segment([pos2(r.rect.center().x - w / 2.0, y), pos2(r.rect.center().x + w / 2.0, y)], Stroke::new(3.0, col.accent));
+            }
+            if r.clicked() {
+                *cur = *v;
+            }
+        }
+    });
+}
+
+/// "DP-1 · Dell U2720Q": tên cổng kèm phần đầu mô tả của màn hình.
+fn screen_label(name: &str, desc: &str) -> String {
+    // mô tả kiểu "Dell Inc. DELL P2725H (HDMI-A-1)": bỏ phần trong ngoặc và tên hãng lặp lại
+    let d = desc.split(" (").next().unwrap_or("").trim();
+    let words: Vec<&str> = d.split_whitespace().collect();
+    let from = words.iter().skip(1).position(|w| w.eq_ignore_ascii_case(words[0])).map_or(0, |i| i + 1);
+    let model: String = words[from.min(words.len())..].join(" ").chars().take(22).collect();
+    if model.is_empty() || model == name { name.to_string() } else { format!("{model} · {name}") }
+}
+
+/// Vẽ bảng; trả `true` khi bấm nút đóng.
+pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
+    let dark = ui.visuals().dark_mode;
+    let col = tokens::colors(ui.visuals());
+    let fill = if dark { Color32::from_rgba_unmultiplied(32, 32, 32, 238) } else { Color32::from_rgba_unmultiplied(243, 243, 243, 242) };
+    let mut close = false;
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, col.stroke_hairline))
+        .corner_radius(CornerRadius::same(12))
+        .shadow(tokens::shadow_flyout(dark))
+        .inner_margin(egui::Margin { left: 18, right: 18, top: 14, bottom: 18 })
+        .show(ui, |ui| {
+            ui.set_width(W);
+            ui.horizontal(|ui| {
+                icons::paint(ui.painter(), egui::Rect::from_min_size(ui.cursor().min + vec2(1.0, 7.0), vec2(16.0, 16.0)), icons::Icon::Settings, col.text_primary);
+                ui.add_space(26.0);
+                ui.label(RichText::new(t!("set.title")).font(FontId::new(tokens::TEXT_SUBTITLE, w11ui::style::bold())));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (r, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+                    if resp.hovered() {
+                        ui.painter().rect_filled(r, CornerRadius::same(5), col.subtle_hover);
+                    }
+                    icons::paint(ui.painter(), r.shrink(10.0), icons::Icon::Close, col.text_primary);
+                    if resp.clicked() {
+                        close = true;
+                    }
+                });
+            });
+
+            ui.add_space(4.0);
+            let max_h = (ui.ctx().content_rect().height() - 200.0).max(240.0);
+            // Area tự đo cỡ theo khung trước: đặt sẵn chiều cao để lần mở đầu không bị co thấp
+            egui::ScrollArea::vertical().max_height(max_h).min_scrolled_height(max_h.min(900.0)).auto_shrink([false, true]).show(ui, |ui| {
+            ui.set_width(W);
+            section(ui, t!("set.look"), |ui, c| {
+                c.row(ui, &t!("set.icon_size"), None, |ui| slider(ui, &mut cfg.icon_size, 20.0..=64.0, 1.0, px));
+                c.row(ui, &t!("set.radius"), None, |ui| slider(ui, &mut cfg.radius, 0.0..=32.0, 1.0, px));
+                c.row(ui, &t!("set.opacity"), None, |ui| slider(ui, &mut cfg.opacity, 0.2..=1.0, 0.01, |x| format!("{:.0}%", x * 100.0)));
+                c.row(ui, &t!("set.blur"), Some(&t!("set.blur_desc")), |ui| {
+                    toggle(ui, &mut cfg.blur);
+                });
+                c.row(ui, &t!("set.start_divider"), None, |ui| {
+                    toggle(ui, &mut cfg.start_divider);
+                });
+                c.row(ui, &t!("set.theme"), None, |ui| {
+                    segmented(ui, &mut cfg.dark, &[(None, t!("set.system")), (Some(false), t!("set.light")), (Some(true), t!("set.dark"))]);
+                });
+            });
+
+            section(ui, t!("set.hover"), |ui, c| {
+                c.row(ui, &t!("set.hover_effect"), None, |ui| {
+                    segmented(
+                        ui,
+                        &mut cfg.hover,
+                        &[(Hover::Grow, t!("set.grow")), (Hover::Highlight, t!("set.highlight")), (Hover::Both, t!("set.both")), (Hover::None, t!("set.none"))],
+                    );
+                });
+                if cfg.hover.grows() {
+                    c.row(ui, &t!("set.magnify"), None, |ui| slider(ui, &mut cfg.magnify, 1.05..=1.6, 0.05, |x| format!("×{x:.2}")));
+                }
+                c.row(ui, &t!("set.previews"), Some(&t!("set.previews_desc")), |ui| {
+                    toggle(ui, &mut cfg.previews);
+                });
+            });
+
+            section(ui, t!("set.behavior"), |ui, c| {
+                c.row(ui, &t!("set.screen"), None, |ui| {
+                    let label = |o: &str| match o {
+                        "" => t!("set.screen_auto"),
+                        "all" => t!("set.screen_all"),
+                        n => cfg.screens.iter().find(|(s, _)| s == n).map_or(n.to_string(), |(s, d)| screen_label(s, d)),
+                    };
+                    let mut cur = cfg.output.clone();
+                    egui::ComboBox::from_id_salt("wdock-screen").width(180.0).selected_text(label(&cur)).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut cur, String::new(), t!("set.screen_auto"));
+                        ui.selectable_value(&mut cur, "all".to_string(), t!("set.screen_all"));
+                        for (n, d) in &cfg.screens {
+                            ui.selectable_value(&mut cur, n.clone(), screen_label(n, d));
+                        }
+                    });
+                    cfg.output = cur;
+                });
+                c.row(ui, &t!("dock.show_running"), Some(&t!("set.running_desc")), |ui| {
+                    toggle(ui, &mut cfg.show_running);
+                });
+                c.row(ui, &t!("dock.autohide"), Some(&t!("set.autohide_desc")), |ui| {
+                    toggle(ui, &mut cfg.autohide);
+                });
+                c.row(ui, &t!("dock.reserve"), Some(&t!("set.reserve_desc")), |ui| {
+                    toggle(ui, &mut cfg.reserve_space);
+                });
+                if cfg.reserve_space && !cfg.autohide {
+                    c.row(ui, &t!("set.window_gap"), Some(&t!("set.window_gap_desc")), |ui| slider(ui, &mut cfg.window_gap, 0.0..=48.0, 1.0, px));
+                }
+                c.row(ui, &t!("set.margin"), None, |ui| slider(ui, &mut cfg.margin, 0.0..=32.0, 1.0, px));
+            });
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if ui.add(w11ui::button::standard(t!("set.reset"))).clicked() {
+                    // giữ app đã ghim và chỗ hiện dock
+                    let keep = (std::mem::take(&mut cfg.pinned), std::mem::take(&mut cfg.output), std::mem::take(&mut cfg.screens));
+                    *cfg = Config { pinned: keep.0, output: keep.1, screens: keep.2, ..Config::default() };
+                }
+            });
+            });
+        });
+    cfg.clamp();
+    close
+}

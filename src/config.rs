@@ -1,0 +1,152 @@
+//! Cấu hình của dock: `~/.config/wdock/config.json` (ghi lại khi ghim / bỏ ghim từ menu).
+
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// Desktop file ID của các app được ghim, theo thứ tự trên dock (vd. `org.kde.dolphin.desktop`).
+    pub pinned: Vec<String>,
+    /// Cỡ icon (điểm logic, chưa nhân scale của màn hình).
+    pub icon_size: f32,
+    /// Phóng to icon dưới con trỏ: 1.0 = tắt, 1.5 = to gấp rưỡi.
+    pub magnify: f32,
+    /// Khoảng cách từ cạnh dưới màn hình tới dock.
+    pub margin: f32,
+    /// Chừa chỗ cho dock: cửa sổ phóng to không đè lên nó. Bị bỏ qua khi `autohide`.
+    pub reserve_space: bool,
+    /// Ẩn dock khi con trỏ rời đi; chạm cạnh dưới màn hình để hiện lại.
+    pub autohide: bool,
+    /// Hiện cả các app đang chạy mà không được ghim.
+    pub show_running: bool,
+    /// `None` = theo KDE (kdeglobals) nếu đọc được, không thì tối.
+    pub dark: Option<bool>,
+    /// Bán kính bo góc của thanh (điểm).
+    pub radius: f32,
+    /// Độ đục của nền thanh: 1.0 = đặc, 0.2 = gần trong suốt.
+    pub opacity: f32,
+    /// Làm mờ những gì nằm sau dock (nếu compositor hỗ trợ ext-background-effect).
+    pub blur: bool,
+    /// Rê lên app đang chạy thì hiện ảnh các cửa sổ của nó.
+    pub previews: bool,
+    /// Cách báo icon đang được trỏ.
+    pub hover: Hover,
+    /// Khoảng trống giữa cửa sổ phóng to và dock (khi chừa chỗ), điểm.
+    pub window_gap: f32,
+    /// Vạch ngăn giữa nút Start và các app.
+    pub start_divider: bool,
+    /// Màn hình hiện dock: "" = để compositor chọn, "all" = mọi màn hình, hoặc tên cổng (vd. "DP-1").
+    pub output: String,
+    /// Các màn hình đang có (tên cổng, mô tả), cho bảng cài đặt; không lưu.
+    #[serde(skip)]
+    pub screens: Vec<(String, String)>,
+}
+
+/// Hiệu ứng khi con trỏ ở trên một icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Hover {
+    /// Icon to lên (kiểu macOS).
+    Grow,
+    /// Tô nền ô (kiểu taskbar Windows 11).
+    Highlight,
+    Both,
+    None,
+}
+
+impl Hover {
+    pub fn grows(self) -> bool {
+        matches!(self, Hover::Grow | Hover::Both)
+    }
+    pub fn highlights(self) -> bool {
+        matches!(self, Hover::Highlight | Hover::Both)
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            pinned: vec![],
+            icon_size: 32.0,
+            magnify: 1.3,
+            margin: 6.0,
+            reserve_space: true,
+            autohide: false,
+            show_running: true,
+            dark: None,
+            radius: 12.0,
+            opacity: 0.72,
+            blur: true,
+            previews: true,
+            hover: Hover::Grow,
+            start_divider: true,
+            window_gap: 0.0,
+            output: String::new(),
+            screens: vec![],
+        }
+    }
+}
+
+pub fn path() -> PathBuf {
+    w11ui::xdg::config_home().join("wdock/config.json")
+}
+
+impl Config {
+    /// Đọc cấu hình; chưa có thì tạo cấu hình mặc định với các app ghim sẵn có cài.
+    pub fn load(installed: impl Fn(&str) -> bool) -> Config {
+        if let Ok(t) = fs::read_to_string(path()) {
+            match serde_json::from_str::<Config>(&t) {
+                Ok(mut c) => {
+                    c.clamp();
+                    return c;
+                }
+                Err(e) => eprintln!("wdock: {}: {e}; dùng cấu hình mặc định", path().display()),
+            }
+        }
+        let mut c = Config::default();
+        // ghim sẵn trong lần chạy đầu (chỉ app có cài): một trình quản lý file, một trình duyệt, một terminal, một trình soạn thảo là đủ
+        let groups: &[&[&str]] = &[
+            &["fexplorer.desktop", "org.kde.dolphin.desktop"],
+            &["firefox.desktop", "chromium.desktop", "google-chrome.desktop"],
+            &["wterminal.desktop", "org.kde.konsole.desktop"],
+            &["w11notepad.desktop", "org.kde.kate.desktop"],
+            &["code-oss.desktop", "code.desktop"],
+            &["systemsettings.desktop"],
+        ];
+        for g in groups {
+            if let Some(id) = g.iter().find(|id| installed(id)) {
+                c.pinned.push(id.to_string());
+            }
+        }
+        c.save();
+        c
+    }
+
+    pub fn clamp(&mut self) {
+        self.icon_size = self.icon_size.clamp(20.0, 64.0);
+        self.radius = self.radius.clamp(0.0, 32.0);
+        self.opacity = self.opacity.clamp(0.2, 1.0);
+        self.window_gap = self.window_gap.clamp(0.0, 48.0);
+        self.magnify = self.magnify.clamp(1.0, 2.0);
+        self.margin = self.margin.clamp(0.0, 64.0);
+    }
+
+    pub fn save(&self) {
+        let p = path();
+        if let Some(d) = p.parent() {
+            let _ = fs::create_dir_all(d);
+        }
+        let tmp = p.with_extension("json.tmp");
+        match serde_json::to_string_pretty(self) {
+            Ok(t) => {
+                if fs::write(&tmp, t).and_then(|_| fs::rename(&tmp, &p)).is_err() {
+                    eprintln!("wdock: không ghi được {}", p.display());
+                }
+            }
+            Err(e) => eprintln!("wdock: {e}"),
+        }
+    }
+}
