@@ -100,8 +100,6 @@ pub struct Dock {
     springs: Vec<Spring>,
     /// Chỗ con trỏ vừa ở trên thanh (để sóng lan ra từ đó cả khi con trỏ đã rời đi).
     last_px: f32,
-    /// Bề ngang thanh đã giãn tới khi phóng to: giữ nguyên tới khi con trỏ rời dock rồi mới co về.
-    held_w: Option<f32>,
     /// Khung xem trước đang mở cho ô này; lúc con trỏ còn ở trên ô / khung lần cuối.
     preview: Option<(String, Instant)>,
     /// Vừa bấm vào ô này: không hiện khung xem trước cho nó tới khi con trỏ rời ô.
@@ -221,7 +219,7 @@ impl Metrics {
 
 impl Dock {
     pub fn new() -> Dock {
-        Dock { menu: None, menu_opened: None, launching: HashMap::new(), left_at: None, drag: None, start: Start::new(), springs: vec![], last_px: 0.0, held_w: None, preview: None, no_preview: None }
+        Dock { menu: None, menu_opened: None, launching: HashMap::new(), left_at: None, drag: None, start: Start::new(), springs: vec![], last_px: 0.0, preview: None, no_preview: None }
     }
 
     pub fn open_settings(&mut self) {
@@ -352,16 +350,13 @@ impl Dock {
         }
         let scale: Vec<f32> = self.springs.iter().map(|s| s.x).collect();
         // icon to lên thì đẩy hàng ra hai bên: chỉ khoảng cách nới ra (phần icon to thêm), cỡ ô và
-        // chiều cao thanh giữ nguyên. Chỗ dưới con trỏ đứng yên: phần nới bên trái con trỏ dồn sang
-        // trái, phần bên phải dồn sang phải, nên icon không trượt khỏi chuột. Cỡ đích tính theo vị
-        // trí gốc (ở trên) nên ô xê dịch không làm sóng phóng to đổi theo.
+        // chiều cao thanh giữ nguyên. Như Dock của macOS: dock luôn ở giữa màn hình, giãn đều hai
+        // bên; con trỏ ở khoảng giữa thì tổng phần to thêm gần như không đổi nên thanh đứng yên,
+        // chỉ co lại chút khi rê ra hai đầu. Cỡ đích tính theo vị trí gốc (ở trên) nên ô xê dịch
+        // không làm sóng phóng to đổi theo.
         if cfg.hover.grows() {
             let extra: Vec<f32> = scale.iter().map(|s| m.icon * (s - 1.0).max(0.0)).collect();
-            let left_of_anchor: f32 = all_cells
-                .iter()
-                .zip(&extra)
-                .map(|(r, e)| e * ((self.last_px - r.left()) / r.width()).clamp(0.0, 1.0))
-                .sum();
+            let left_of_anchor: f32 = extra.iter().sum::<f32>() / 2.0;
             let mut acc = 0.0;
             for (r, e) in all_cells.iter_mut().zip(&extra) {
                 let off = acc + e / 2.0 - left_of_anchor;
@@ -379,22 +374,7 @@ impl Dock {
         }
         let content_l = start_cell.left();
         let content_r = cells.last().map_or(start_cell.right(), |r| r.right());
-        // thanh đã giãn thì giữ bề ngang lớn nhất tới khi con trỏ rời dock (không co giãn theo từng
-        // bước chuột), rồi co mượt về theo các ô; tâm thanh theo hàng icon nên luôn ôm hết các ô
-        let content_w = content_r - content_l;
-        let bar_w = match (self.held_w, near.is_some()) {
-            (Some(h), true) => h.max(content_w),
-            (Some(h), false) => {
-                let k = 1.0 - (-dt * 14.0).exp();
-                let w = h + (content_w - h) * k;
-                if w - content_w > 0.5 { ctx.request_repaint(); w } else { content_w }
-            }
-            (None, true) => content_w,
-            (None, false) => content_w,
-        };
-        self.held_w = (near.is_some() || bar_w > content_w).then_some(bar_w);
-        let mid = (content_l + content_r) / 2.0;
-        let bar = Rect::from_min_max(pos2(mid - bar_w / 2.0 - m.pad, bar_bottom - m.bar_h + shift), pos2(mid + bar_w / 2.0 + m.pad, bar_bottom + shift));
+        let bar = Rect::from_min_max(pos2(content_l - m.pad, bar_bottom - m.bar_h + shift), pos2(content_r + m.pad, bar_bottom + shift));
 
         // vùng nhận chuột
         out.tall = self.menu.is_some() || self.start.open;
