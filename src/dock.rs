@@ -742,6 +742,7 @@ impl Dock {
             }
             if close {
                 self.menu = None;
+                crate::settings::forget(ctx);
                 out.actions.push(Action::Config);
                 ctx.request_repaint();
             }

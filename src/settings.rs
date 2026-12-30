@@ -9,6 +9,12 @@ use crate::config::{Config, Hover, Style};
 
 const W: f32 = 404.0;
 const ROW_H: f32 = 46.0;
+const GENIE_ID: &str = "wdock-genie";
+
+/// Đóng bảng: lần mở sau hỏi lại KWin (có thể đã đổi trong System Settings).
+pub fn forget(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<Option<bool>>(egui::Id::unique(GENIE_ID)));
+}
 
 /// Một thẻ: các dòng cách nhau bằng vạch mảnh.
 struct Card {
@@ -275,6 +281,17 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                     c.row(ui, &t!("set.window_gap"), Some(&t!("set.window_gap_desc")), |ui| slider(ui, &mut cfg.window_gap, 0.0..=48.0, 1.0, px));
                 }
                 c.row(ui, &t!("set.margin"), None, |ui| slider(ui, &mut cfg.margin, 0.0..=32.0, 1.0, px));
+                // hiệu ứng của KWin, không nằm trong config.json: hỏi KWin một lần mỗi lần mở bảng
+                let id = egui::Id::unique(GENIE_ID);
+                let genie = ui.ctx().data_mut(|d| *d.get_temp_mut_or_insert_with(id, crate::kwin::genie));
+                if let Some(mut on) = genie {
+                    c.row(ui, &t!("set.genie"), Some(&t!("set.genie_desc")), |ui| {
+                        if toggle(ui, &mut on).changed() {
+                            crate::kwin::set_genie(on);
+                            ui.ctx().data_mut(|d| d.insert_temp(id, Some(on)));
+                        }
+                    });
+                }
             });
             ui.add_space(14.0);
             ui.horizontal(|ui| {

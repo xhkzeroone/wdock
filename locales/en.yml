@@ -64,4 +64,6 @@ set:
   magnify: Grow to
   previews: Window previews
   behavior: Behavior
+  genie: Genie minimize (macOS)
+  genie_desc: "Windows bend and pour into their dock icon; off uses KDE's Squash"
   margin: Distance from the edge

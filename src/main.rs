@@ -16,6 +16,7 @@ mod dock;
 mod gl;
 mod glass;
 mod ime;
+mod kwin;
 mod preview;
 mod settings;
 mod start;

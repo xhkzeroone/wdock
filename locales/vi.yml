@@ -64,4 +64,6 @@ set:
   magnify: Phóng tới
   previews: Xem trước cửa sổ
   behavior: Hoạt động
+  genie: Thu nhỏ kiểu Genie (macOS)
+  genie_desc: "Cửa sổ uốn cong rồi hút vào icon trên dock; tắt thì dùng Squash của KDE"
   margin: Cách mép màn hình
