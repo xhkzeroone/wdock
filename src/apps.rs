@@ -279,21 +279,72 @@ fn in_path(prog: &str) -> bool {
 /// Chạy app (tách khỏi dock), hoặc một desktop action của nó (`action`: id trong `Actions=`).
 /// `token`: XDG activation token để compositor cho cửa sổ mới nhận focus.
 pub fn launch(app: &DesktopApp, action: Option<&AppAction>, token: Option<&str>) -> std::io::Result<()> {
+    launch_with(app, action, &[], token)
+}
+
+/// Như [`launch`], kèm các file (nối vào cuối câu lệnh).
+pub fn launch_files(app: &DesktopApp, files: &[PathBuf]) -> std::io::Result<()> {
+    launch_with(app, None, files, None)
+}
+
+fn launch_with(app: &DesktopApp, action: Option<&AppAction>, files: &[PathBuf], token: Option<&str>) -> std::io::Result<()> {
     let mut a = argv(app, action.map_or(&app.exec, |x| &x.exec));
     if a.is_empty() {
         return Err(std::io::Error::other("Exec rỗng"));
     }
+    a.extend(files.iter().map(|f| f.display().to_string()));
     if app.terminal {
         let mut t = vec![terminal(), "-e".into()];
         t.append(&mut a);
         a = t;
     }
-    let mut cmd = Command::new(&a[0]);
-    cmd.args(&a[1..]).current_dir(w11ui::xdg::home_dir()).process_group(0);
+    let mut cmd = detached(&a, &app.id);
+    cmd.current_dir(w11ui::xdg::home_dir());
     if let Some(t) = token {
         cmd.env("XDG_ACTIVATION_TOKEN", t).env("DESKTOP_STARTUP_ID", t);
     }
     cmd.spawn().map(reap)
+}
+
+/// Câu lệnh chạy `argv` tách khỏi dock: trong scope systemd riêng (`app-wdock-<name>-….scope`,
+/// như KDE mở app), để dừng dock (cài bản mới, đăng xuất dock) không dừng theo các app nó đã mở.
+/// Không có systemd user thì chạy thẳng. Luôn ở nhóm tiến trình riêng.
+pub fn detached(argv: &[String], name: &str) -> Command {
+    let mut cmd = if systemd_user() {
+        let mut c = Command::new("systemd-run");
+        c.args(["--user", "--scope", "--collect", "--quiet", "--slice=app.slice"])
+            .arg(format!("--unit={}", scope_name(name)))
+            .arg("--")
+            .args(argv);
+        c
+    } else {
+        let mut c = Command::new(&argv[0]);
+        c.args(&argv[1..]);
+        c
+    };
+    cmd.process_group(0);
+    cmd
+}
+
+/// Có systemd user (và `systemd-run`) để đặt app vào scope riêng không.
+fn systemd_user() -> bool {
+    static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OK.get_or_init(|| {
+        let sock = std::env::var_os("XDG_RUNTIME_DIR").map(|d| PathBuf::from(d).join("systemd/private"));
+        in_path("systemd-run") && sock.is_some_and(|s| s.exists())
+    })
+}
+
+/// Tên unit không trùng: `app-wdock-<name đã lọc ký tự>-<pid dock>-<số thứ tự>.scope`.
+fn scope_name(name: &str) -> String {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let clean: String = name
+        .trim_end_matches(".desktop")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' { c } else { '_' })
+        .collect();
+    format!("app-wdock-{clean}-{}-{n}.scope", std::process::id())
 }
 
 #[cfg(test)]

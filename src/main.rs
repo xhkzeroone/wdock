@@ -397,8 +397,8 @@ impl State {
                 self.save_cfg();
             }
             Action::OpenFile(p) => {
-                use std::os::unix::process::CommandExt;
-                match std::process::Command::new("xdg-open").arg(&p).process_group(0).spawn() {
+                let argv = ["xdg-open".to_string(), p.display().to_string()];
+                match apps::detached(&argv, "xdg-open").spawn() {
                     Ok(c) => apps::reap(c),
                     Err(e) => eprintln!("wdock: xdg-open {}: {e}", p.display()),
                 }
@@ -422,7 +422,8 @@ impl State {
                 self.apply_layer();
             }
             Action::EditConfig => {
-                if let Ok(c) = std::process::Command::new("xdg-open").arg(config::path()).spawn() {
+                let argv = ["xdg-open".to_string(), config::path().display().to_string()];
+                if let Ok(c) = apps::detached(&argv, "xdg-open").spawn() {
                     apps::reap(c);
                 }
             }

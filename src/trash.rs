@@ -2,9 +2,8 @@
 //! mở bằng trình quản lý file, dọn sạch.
 
 use std::fs;
-use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Khoá của ô thùng rác trên dock (không trùng desktop file ID hay app_id nào).
 pub const KEY: &str = "wdock:trash";
@@ -26,12 +25,13 @@ pub fn open() {
     let db = w11ui::xdg::AppDb::load();
     match db.default_for("inode/directory") {
         Some(app) if app.id.starts_with("fexplorer") => {
-            if let Err(e) = w11ui::xdg::launch(app, &[files]) {
+            if let Err(e) = crate::apps::launch_files(app, &[files]) {
                 eprintln!("wdock: không mở được thùng rác: {e}");
             }
         }
         _ => {
-            match Command::new("xdg-open").arg("trash:///").stdin(Stdio::null()).process_group(0).spawn() {
+            let argv = ["xdg-open".to_string(), "trash:///".into()];
+            match crate::apps::detached(&argv, "xdg-open").stdin(Stdio::null()).spawn() {
                 Ok(c) => crate::apps::reap(c),
                 Err(e) => eprintln!("wdock: xdg-open trash:///: {e}"),
             }
