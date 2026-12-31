@@ -4,6 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+pub use w11ui::tile::Size;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -13,6 +14,11 @@ pub struct Config {
     /// App ghim ở trang đầu của menu Start, theo thứ tự. `None` = chưa ghim / bỏ ghim lần nào:
     /// dùng các app ghim trên dock.
     pub start_pinned: Option<Vec<String>>,
+    /// Kiểu Start: menu Windows 11 hay Start screen toàn màn hình (Windows 8.1, tile Fluent).
+    pub start_style: StartStyle,
+    /// Tile của Start screen, theo nhóm. `None` = chưa sửa lần nào: một nhóm, các app ghim ở
+    /// menu Start thành tile medium.
+    pub tile_groups: Option<Vec<TileGroup>>,
     /// Hiện mục Đề xuất (app mới cài, file mở gần đây) ở trang đầu của menu Start; tắt thì phần
     /// app ghim chiếm hết chỗ.
     pub recommended: bool,
@@ -66,6 +72,52 @@ pub enum Style {
     Glass,
 }
 
+/// Kiểu Start.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartStyle {
+    /// Menu Start kiểu Windows 11 (khung nổi trên nút Start).
+    #[default]
+    Win11,
+    /// Start screen toàn màn hình kiểu Windows 8.1, tile kiểu Fluent.
+    Metro,
+}
+
+/// Một nhóm tile trên Start screen.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TileGroup {
+    /// Tên nhóm; rỗng = không tên.
+    pub name: String,
+    pub tiles: Vec<TileCfg>,
+}
+
+/// Một tile: app nào, cỡ nào.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TileCfg {
+    /// Desktop file ID.
+    pub id: String,
+    pub size: Size,
+    /// Hiện nội dung live (nếu app có); tắt thì chỉ icon và tên.
+    #[serde(default = "yes")]
+    pub live: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Thả tile đang kéo vào đâu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TileDrop {
+    /// Trước tile này (vào nhóm của nó).
+    Before(String),
+    /// Cuối nhóm thứ i.
+    End(usize),
+    /// Nhóm mới ở cuối.
+    NewGroup,
+}
+
 /// Hiệu ứng khi con trỏ ở trên một icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -89,6 +141,8 @@ impl Default for Config {
         Config {
             pinned: vec![],
             start_pinned: None,
+            start_style: StartStyle::Win11,
+            tile_groups: None,
             recommended: true,
             icon_size: 40.0,
             magnify: 1.6,
@@ -162,6 +216,104 @@ impl Config {
         self.start_pinned.get_or_insert_with(|| self.pinned.clone())
     }
 
+    /// App ghim ở Start theo kiểu Start đang dùng (tile hoặc lưới của menu).
+    pub fn start_ids(&self) -> Vec<String> {
+        match self.start_style {
+            StartStyle::Win11 => self.start_pins().to_vec(),
+            StartStyle::Metro => self.tiles().iter().flat_map(|g| g.tiles.iter().map(|t| t.id.clone())).collect(),
+        }
+    }
+
+    /// Ghim / bỏ ghim ở Start theo kiểu Start đang dùng.
+    pub fn pin_start(&mut self, id: &str) {
+        match self.start_style {
+            StartStyle::Win11 => {
+                let v = self.start_pins_mut();
+                if !v.iter().any(|p| p == id) {
+                    v.push(id.to_string());
+                }
+            }
+            StartStyle::Metro => self.pin_tile(id),
+        }
+    }
+
+    pub fn unpin_start(&mut self, id: &str) {
+        match self.start_style {
+            StartStyle::Win11 => self.start_pins_mut().retain(|p| p != id),
+            StartStyle::Metro => self.unpin_tile(id),
+        }
+    }
+
+    /// Các nhóm tile (lần đầu: app ghim ở menu Start, một nhóm, tile medium).
+    pub fn tiles(&self) -> std::borrow::Cow<'_, [TileGroup]> {
+        match &self.tile_groups {
+            Some(g) => std::borrow::Cow::Borrowed(g),
+            None => std::borrow::Cow::Owned(self.default_tiles()),
+        }
+    }
+
+    fn default_tiles(&self) -> Vec<TileGroup> {
+        let tiles: Vec<TileCfg> = self.start_pins().iter().map(|id| TileCfg { id: id.clone(), size: Size::Medium, live: true }).collect();
+        if tiles.is_empty() { vec![] } else { vec![TileGroup { name: String::new(), tiles }] }
+    }
+
+    pub fn tiles_mut(&mut self) -> &mut Vec<TileGroup> {
+        if self.tile_groups.is_none() {
+            self.tile_groups = Some(self.default_tiles());
+        }
+        self.tile_groups.as_mut().unwrap()
+    }
+
+    /// Ghim app thành tile medium ở cuối nhóm cuối.
+    pub fn pin_tile(&mut self, id: &str) {
+        let g = self.tiles_mut();
+        if g.iter().any(|g| g.tiles.iter().any(|t| t.id == id)) {
+            return;
+        }
+        if g.is_empty() {
+            g.push(TileGroup::default());
+        }
+        g.last_mut().unwrap().tiles.push(TileCfg { id: id.to_string(), size: Size::Medium, live: true });
+    }
+
+    pub fn unpin_tile(&mut self, id: &str) {
+        let g = self.tiles_mut();
+        for gr in g.iter_mut() {
+            gr.tiles.retain(|t| t.id != id);
+        }
+        g.retain(|gr| !gr.tiles.is_empty());
+    }
+
+    pub fn tile_mut(&mut self, id: &str) -> Option<&mut TileCfg> {
+        self.tiles_mut().iter_mut().flat_map(|g| g.tiles.iter_mut()).find(|t| t.id == id)
+    }
+
+    /// Chuyển tile `id` tới `to`; nhóm thành rỗng thì bị bỏ.
+    pub fn move_tile(&mut self, id: &str, to: TileDrop) {
+        if matches!(&to, TileDrop::Before(b) if b == id) {
+            return;
+        }
+        let g = self.tiles_mut();
+        let Some((gi, ti)) = g.iter().enumerate().find_map(|(gi, gr)| gr.tiles.iter().position(|t| t.id == id).map(|ti| (gi, ti))) else { return };
+        // chỗ đích tính trước khi bỏ nhóm rỗng (chỉ số nhóm còn đúng)
+        let tile = g[gi].tiles.remove(ti);
+        match to {
+            TileDrop::Before(b) => match g.iter().enumerate().find_map(|(gi, gr)| gr.tiles.iter().position(|t| t.id == b).map(|ti| (gi, ti))) {
+                Some((bg, bt)) => g[bg].tiles.insert(bt, tile),
+                None => g[gi].tiles.insert(ti, tile),
+            },
+            TileDrop::End(i) if i < g.len() => g[i].tiles.push(tile),
+            TileDrop::End(_) | TileDrop::NewGroup => g.push(TileGroup { name: String::new(), tiles: vec![tile] }),
+        }
+        g.retain(|gr| !gr.tiles.is_empty());
+    }
+
+    pub fn rename_group(&mut self, i: usize, name: &str) {
+        if let Some(g) = self.tiles_mut().get_mut(i) {
+            g.name = name.trim().to_string();
+        }
+    }
+
     pub fn clamp(&mut self) {
         self.icon_size = self.icon_size.clamp(20.0, 64.0);
         self.radius = self.radius.clamp(0.0, 32.0);
@@ -185,5 +337,46 @@ impl Config {
             }
             Err(e) => eprintln!("wdock: {e}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(c: &Config) -> Vec<Vec<&str>> {
+        c.tile_groups.as_ref().unwrap().iter().map(|g| g.tiles.iter().map(|t| t.id.as_str()).collect()).collect()
+    }
+
+    #[test]
+    fn tiles_start_from_start_pins_and_move() {
+        let mut c = Config { pinned: vec!["a".into(), "b".into()], start_pinned: Some(vec!["a".into(), "b".into(), "c".into()]), ..Default::default() };
+        assert_eq!(c.tiles().len(), 1);
+        assert!(c.tile_groups.is_none(), "đọc không ghi");
+        c.start_style = StartStyle::Metro;
+        assert_eq!(c.start_ids(), ["a", "b", "c"]);
+        c.pin_start("d");
+        c.pin_start("d");
+        assert_eq!(ids(&c), [["a", "b", "c", "d"]]);
+        c.move_tile("a", TileDrop::NewGroup);
+        assert_eq!(ids(&c), vec![vec!["b", "c", "d"], vec!["a"]]);
+        c.move_tile("d", TileDrop::Before("a".into()));
+        assert_eq!(ids(&c), vec![vec!["b", "c"], vec!["d", "a"]]);
+        c.move_tile("b", TileDrop::End(1));
+        assert_eq!(ids(&c), vec![vec!["c"], vec!["d", "a", "b"]]);
+        // nhóm 0 rỗng thì bị bỏ
+        c.move_tile("c", TileDrop::End(1));
+        assert_eq!(ids(&c), vec![vec!["d", "a", "b", "c"]]);
+        c.move_tile("a", TileDrop::Before("a".into()));
+        c.unpin_start("d");
+        assert_eq!(ids(&c), vec![vec!["a", "b", "c"]]);
+        c.tile_mut("b").unwrap().size = Size::Wide;
+        c.rename_group(0, "  Work ");
+        let back: Config = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back.tile_groups, c.tile_groups);
+        assert_eq!(back.tile_groups.unwrap()[0].name, "Work");
+        // menu Win11 vẫn dùng danh sách riêng của nó
+        c.start_style = StartStyle::Win11;
+        assert_eq!(c.start_ids(), ["a", "b", "c"]);
     }
 }

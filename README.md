@@ -51,6 +51,24 @@ GNOME (Mutter) has no layer-shell, so wdock does not run there.
   opens it). New apps are noticed while the dock runs (`~/.local/state/wdock/seen.json`).
 - User name and a power menu (lock, sleep, sign out, restart, shut down) in the footer.
 
+### Start screen (Windows 8.1 style)
+
+Settings → Start menu → **Start: Full screen** swaps the menu for a full-screen Start screen with
+Fluent tiles (rules: [`w11ui/docs/design/6-tiles.md`](w11ui/docs/design/6-tiles.md)):
+
+- Groups of tiles side by side, scrolled sideways (the mouse wheel scrolls sideways too, a thin bar
+  at the bottom can be dragged). Tiles come in four sizes, small 1×1, medium 2×2, wide 4×2 and
+  large 4×4 on a 48 px grid; they fill each group in blocks of 6 columns, top to bottom.
+- Click opens the app (an app with a window comes to the front). Right click: Open, Resize,
+  Pin / Unpin from Start and dock.
+- Drag a tile onto another tile to put it there, into a group's column to add it at the end, or
+  past the last group to start a new group. Click a group's name to rename it.
+- Typing searches right away; **All apps ↓** opens the A–Z list (Esc goes back). The dock stays
+  visible and usable below the Start screen.
+- The first time, the apps pinned to the Start menu become medium tiles in one group; after
+  that the tiles are their own list (`tile_groups` in the config).
+- Live tiles (content from the app) are not drawn yet: every tile shows the icon and name.
+
 ### Settings
 
 Right click the bar → **Dock settings**. Changes apply live and are saved when the panel closes:

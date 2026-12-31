@@ -4346,6 +4346,7 @@ dependencies = [
  "resvg",
  "rust-i18n",
  "serde",
+ "serde_json",
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",

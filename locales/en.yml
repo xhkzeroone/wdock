@@ -49,6 +49,10 @@ start:
   search: Type here to search
   results: Best matches
   none: No apps found
+  tiles_empty: Right-click an app in All apps and choose Pin to Start
+  name_group: Name group
+  resize: Resize
+  wide: Wide
 power:
   lock: Lock
   sleep: Sleep
@@ -93,6 +97,10 @@ set:
   previews: Window previews
   behavior: Behavior
   start_menu: Start menu
+  start_style: Start
+  start_style_desc: A menu above the Start button, or a full-screen Start screen with tiles
+  start_win11: Menu
+  start_metro: Full screen
   recommended: Show Recommended
   recommended_desc: Newly installed apps and recently opened files below the pinned apps
   genie: Genie minimize (macOS)

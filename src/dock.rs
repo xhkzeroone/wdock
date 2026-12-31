@@ -78,6 +78,12 @@ pub enum Action {
     UnpinStart(String),
     /// Đưa app ghim trong menu Start lên đầu.
     StartFront(String),
+    /// Đổi cỡ một tile của Start screen.
+    TileResize(String, crate::config::Size),
+    /// Kéo thả một tile của Start screen.
+    TileMove(String, crate::config::TileDrop),
+    /// Đổi tên nhóm tile thứ i.
+    GroupRename(usize, String),
     /// Mở file (gần đây) bằng app mặc định của nó.
     OpenFile(std::path::PathBuf),
     /// Mở bằng xdg-open (không có app mặc định trong danh sách app).
@@ -459,6 +465,19 @@ impl Dock {
         let layer = egui::LayerId::new(egui::Order::Background, Id::unique("dock"));
         let painter = ctx.layer_painter(layer);
 
+        // ---- Start screen: nền phủ cả màn hình, nằm dưới thanh (thanh vẫn thấy và bấm được)
+        let metro = self.start.open && cfg.start_style == crate::config::StartStyle::Metro;
+        if metro {
+            let a = self.start.fade_in(ctx);
+            // có blur thì trong hơn; không thì gần đặc để chữ trên nền luôn đọc được
+            let alpha = if cfg.blur { 190 } else { 238 };
+            let fill = if dark { Color32::from_rgba_unmultiplied(32, 32, 32, alpha) } else { Color32::from_rgba_unmultiplied(243, 243, 243, alpha) };
+            painter.rect_filled(screen, 0, fill.gamma_multiply(a));
+            if cfg.blur {
+                out.blur.push((screen, 0.0));
+            }
+        }
+
         // ---- thanh nền: acrylic giả (nền mờ + viền mảnh + bóng)
         // bo góc vừa phải
         let rad = cfg.radius.min(m.bar_h / 2.0);
@@ -738,8 +757,9 @@ impl Dock {
         // ---- menu Start
         if self.start.open {
             let was_open = self.start.just_opened();
-            let rect = self.start.ui(ctx, pos2(start_cell.left() - m.pad, bar.top() - 10.0), screen, apps, cfg, &mut out.actions);
-            if cfg.blur {
+            let free = Rect::from_min_max(screen.min, pos2(screen.right(), bar.top() - 8.0));
+            let rect = self.start.ui(ctx, pos2(start_cell.left() - m.pad, bar.top() - 10.0), free, screen, apps, cfg, &mut out.actions);
+            if cfg.blur && !metro {
                 out.blur.push((rect, 12.0));
             }
             let outside = ctx.input(|i| i.pointer.any_pressed())

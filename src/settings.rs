@@ -5,7 +5,7 @@
 use egui::{pos2, vec2, Color32, CornerRadius, FontId, Response, RichText, Sense, Stroke, StrokeKind, Ui};
 use w11ui::{icons, tokens};
 
-use crate::config::{Config, Hover, Style};
+use crate::config::{Config, Hover, StartStyle, Style};
 
 const W: f32 = 404.0;
 const ROW_H: f32 = 46.0;
@@ -262,6 +262,9 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
             });
 
             section(ui, t!("set.start_menu"), |ui, c| {
+                c.row(ui, &t!("set.start_style"), Some(&t!("set.start_style_desc")), |ui| {
+                    segmented(ui, &mut cfg.start_style, &[(StartStyle::Win11, t!("set.start_win11")), (StartStyle::Metro, t!("set.start_metro"))]);
+                });
                 c.row(ui, &t!("set.recommended"), Some(&t!("set.recommended_desc")), |ui| {
                     toggle(ui, &mut cfg.recommended);
                 });

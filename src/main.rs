@@ -425,14 +425,25 @@ impl State {
                 self.save_cfg();
             }
             Action::PinStart(id) => {
-                let v = self.cfg.start_pins_mut();
-                if !v.contains(&id) {
-                    v.push(id);
+                self.cfg.pin_start(&id);
+                self.save_cfg();
+            }
+            Action::UnpinStart(id) => {
+                self.cfg.unpin_start(&id);
+                self.save_cfg();
+            }
+            Action::TileResize(id, size) => {
+                if let Some(t) = self.cfg.tile_mut(&id) {
+                    t.size = size;
                     self.save_cfg();
                 }
             }
-            Action::UnpinStart(id) => {
-                self.cfg.start_pins_mut().retain(|p| p != &id);
+            Action::TileMove(id, to) => {
+                self.cfg.move_tile(&id, to);
+                self.save_cfg();
+            }
+            Action::GroupRename(i, name) => {
+                self.cfg.rename_group(i, &name);
                 self.save_cfg();
             }
             Action::StartFront(id) => {
@@ -700,7 +711,7 @@ impl State {
 
         self.take_thumbs();
         let items = self.items();
-        let entries = if self.dock.start.open { self.apps.entries(&self.cfg.pinned, self.cfg.start_pins()) } else { vec![] };
+        let entries = if self.dock.start.open { self.apps.entries(&self.cfg.pinned, &self.cfg.start_ids()) } else { vec![] };
         let mut cfg = self.cfg.clone();
         let mut frame = None;
         self.dock.trash = self.trash;
