@@ -10,6 +10,12 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
     /// Desktop file ID của các app được ghim, theo thứ tự trên dock (vd. `org.kde.dolphin.desktop`).
     pub pinned: Vec<String>,
+    /// App ghim ở trang đầu của menu Start, theo thứ tự. `None` = chưa ghim / bỏ ghim lần nào:
+    /// dùng các app ghim trên dock.
+    pub start_pinned: Option<Vec<String>>,
+    /// Hiện mục Đề xuất (app mới cài, file mở gần đây) ở trang đầu của menu Start; tắt thì phần
+    /// app ghim chiếm hết chỗ.
+    pub recommended: bool,
     /// Cỡ icon (điểm logic, chưa nhân scale của màn hình).
     pub icon_size: f32,
     /// Phóng to icon dưới con trỏ: 1.0 = tắt, 1.5 = to gấp rưỡi.
@@ -80,6 +86,8 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             pinned: vec![],
+            start_pinned: None,
+            recommended: true,
             icon_size: 40.0,
             magnify: 1.6,
             margin: 3.0,
@@ -139,6 +147,16 @@ impl Config {
         }
         c.save();
         c
+    }
+
+    /// App ghim trong menu Start.
+    pub fn start_pins(&self) -> &[String] {
+        self.start_pinned.as_deref().unwrap_or(&self.pinned)
+    }
+
+    /// Danh sách ghim của menu Start để sửa (lần đầu: chép từ dock).
+    pub fn start_pins_mut(&mut self) -> &mut Vec<String> {
+        self.start_pinned.get_or_insert_with(|| self.pinned.clone())
     }
 
     pub fn clamp(&mut self) {

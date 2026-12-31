@@ -39,10 +39,14 @@ GNOME (Mutter) has no layer-shell, so wdock does not run there.
 - Search as you type, diacritics ignored (`trinh duyet` finds *Trình duyệt*); typing Vietnamese
   works with fcitx5 / ibus through `text-input-v3`, including engines that rewrite text in place
   (Unikey, Bamboo, Areca, Lotus).
-- All apps in a grid with an `# A–Z` index beside it: point at a letter and it magnifies and the
-  grid scrolls to the first app of that letter (Enter opens it).
-- Right click an app to pin it; user name and a power menu (lock, sleep, sign out, restart, shut
-  down) in the footer.
+- First page: **Pinned** apps (their own list, starting from the dock's pins; right click → Pin to
+  Start / Unpin / Move to front) and **Recommended**: newly installed apps and recently opened files
+  (`recently-used.xbel`; right click → Open file location).
+- **All apps** page: **Recently installed** apps on top (up to 3, installed in the last 30 days;
+  new apps also get a dot in the grid), then every app in a grid with an `# A–Z` index beside it:
+  point at a letter and it magnifies and the grid scrolls to the first app of that letter (Enter
+  opens it). New apps are noticed while the dock runs (`~/.local/state/wdock/seen.json`).
+- User name and a power menu (lock, sleep, sign out, restart, shut down) in the footer.
 
 ### Settings
 
@@ -52,6 +56,7 @@ Right click the bar → **Dock settings**. Changes apply live and are saved when
 |---|---|
 | Look | icon size, corner radius, background opacity, blur, divider after Start, theme |
 | Hover | effect (grow / highlight / both / none), magnification, window previews |
+| Start menu | show Recommended (off: the pinned apps take the whole first page) |
 | Behavior | screen, show running apps, auto-hide, reserve space, gap between maximized windows and the dock, distance from the screen edge |
 
 **Restore defaults** resets everything except the pinned apps and the chosen screen.

@@ -58,6 +58,7 @@ pub struct Task {
 /// Id quen dùng của desktop action "mở cửa sổ mới" (Firefox, Chromium, Edge, các app w*).
 pub const NEW_WINDOW_ACTION: &str = "new-window";
 
+#[derive(Clone)]
 pub enum Action {
     /// Chạy app (desktop file ID).
     Launch(String),
@@ -69,6 +70,15 @@ pub enum Action {
     Close(u64),
     Pin(String),
     Unpin(String),
+    /// Ghim / bỏ ghim app ở trang đầu của menu Start.
+    PinStart(String),
+    UnpinStart(String),
+    /// Đưa app ghim trong menu Start lên đầu.
+    StartFront(String),
+    /// Mở file (gần đây) bằng app mặc định của nó.
+    OpenFile(std::path::PathBuf),
+    /// Mở thư mục chứa file, chọn sẵn file.
+    ShowInFolder(std::path::PathBuf),
     /// Đưa app ghim `from` tới vị trí `to` trong danh sách ghim.
     Move { from: usize, to: usize },
     /// Đổi cấu hình (đã sửa trong `Config` truyền vào); `main` lưu và dựng lại layer surface.

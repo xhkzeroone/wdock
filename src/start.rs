@@ -1,5 +1,6 @@
-//! Nút Start và menu Start kiểu Windows 11: ô tìm kiếm (gõ ngay khi mở), lưới mọi ứng dụng,
-//! tên người dùng và nút nguồn ở dưới.
+//! Nút Start và menu Start kiểu Windows 11: ô tìm kiếm (gõ ngay khi mở); trang đầu có các app
+//! ghim và mục Đề xuất (app mới cài, file mở gần đây), trang "Mọi ứng dụng" có nhóm app mới cài
+//! rồi lưới A–Z; tên người dùng và nút nguồn ở dưới.
 
 use std::time::Instant;
 
@@ -9,6 +10,7 @@ use w11ui::{ctxmenu, tokens};
 
 use crate::config::{Config, Style};
 use crate::dock::{paint_icon, plate_tile, popup_glass, Action};
+use crate::recent::RecentFile;
 
 /// Một app trong menu Start.
 pub struct AppEntry {
@@ -16,7 +18,12 @@ pub struct AppEntry {
     pub name: String,
     pub generic: Option<String>,
     pub icon: Option<String>,
+    /// Ghim trên dock.
     pub pinned: bool,
+    /// Ghim ở trang đầu của menu Start.
+    pub start_pinned: bool,
+    /// Lúc được cài (dock thấy lần đầu), giây Unix; 0 = có từ trước.
+    pub added: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +35,23 @@ pub enum Power {
     ShutDown,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    /// Đã ghim + Đề xuất.
+    Home,
+    /// Mọi ứng dụng.
+    All,
+}
+
+/// Lưới app đang vẽ ở đâu (để menu chuột phải và đánh dấu "vừa nhảy tới" đúng chỗ).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Sect {
+    Pinned,
+    New,
+    All,
+    Results,
+}
+
 pub struct Start {
     pub open: bool,
     query: String,
@@ -37,6 +61,11 @@ pub struct Start {
     jump: Option<(String, Instant, bool)>,
     /// Chữ đang được trỏ trên thanh chữ cái (để chỉ nhảy khi đổi chữ).
     hover_letter: Option<char>,
+    page: Page,
+    /// Lúc đổi trang và chiều trượt (1 = sang phải, -1 = quay lại).
+    page_at: Option<(Instant, f32)>,
+    /// File mở gần đây, đọc mỗi lần mở menu.
+    recent: Vec<RecentFile>,
 }
 
 /// Nhóm chữ cái của một app: chữ đầu của tên đã bỏ dấu (A–Z), còn lại là '#'.
@@ -48,8 +77,18 @@ fn letter(name: &str) -> char {
 }
 
 const W: f32 = 640.0;
-const H: f32 = 600.0;
+const H: f32 = 660.0;
 const COLS: usize = 6;
+const TILE_H: f32 = 88.0;
+/// Số hàng app ghim thấy cùng lúc (nhiều hơn thì cuộn).
+const PIN_ROWS: usize = 3;
+/// Hàng của mục Đề xuất.
+const REC_ROWS: usize = 3;
+const REC_H: f32 = 54.0;
+/// App cài trong khoảng này được tính là mới (giây).
+const NEW_SECS: u64 = 30 * 86400;
+/// Số app mới hiện ở đầu trang Mọi ứng dụng (và tối đa ở Đề xuất).
+const NEW_MAX: usize = 3;
 
 /// Bỏ dấu tiếng Việt (và hoa / thường) để "trinh duyet" tìm ra "Trình duyệt".
 fn fold(s: &str) -> String {
@@ -103,9 +142,53 @@ fn user_name() -> String {
     login
 }
 
+/// "Vừa xong", "5 phút trước", "Hôm qua"… cho thời điểm `when` (giây Unix).
+fn ago(now: u64, when: u64) -> String {
+    let s = now.saturating_sub(when);
+    match s {
+        0..60 => t!("start.just_now"),
+        60..3600 => t!("start.min_ago", n = s / 60),
+        3600..86400 => t!("start.hours_ago", n = s / 3600),
+        86400..172800 => t!("start.yesterday"),
+        _ => t!("start.days_ago", n = s / 86400),
+    }
+}
+
+/// Mục của phần Đề xuất.
+enum Rec<'a> {
+    App(&'a AppEntry),
+    File(&'a RecentFile),
+}
+
+/// Những thứ cần để vẽ một ô.
+struct Look<'a> {
+    ctx: &'a egui::Context,
+    col: &'a tokens::Colors,
+    cfg: &'a Config,
+    dark: bool,
+    tex_px: u32,
+    now: u64,
+}
+
+impl Look<'_> {
+    fn is_new(&self, a: &AppEntry) -> bool {
+        a.added > 0 && self.now.saturating_sub(a.added) < NEW_SECS
+    }
+}
+
 impl Start {
     pub fn new() -> Start {
-        Start { open: false, query: String::new(), opened_at: None, power_menu: false, jump: None, hover_letter: None }
+        Start {
+            open: false,
+            query: String::new(),
+            opened_at: None,
+            power_menu: false,
+            jump: None,
+            hover_letter: None,
+            page: Page::Home,
+            page_at: None,
+            recent: vec![],
+        }
     }
 
     pub fn toggle(&mut self) {
@@ -119,6 +202,10 @@ impl Start {
             self.opened_at = Some(Instant::now());
             self.power_menu = false;
             self.jump = None;
+            // WDOCK_PAGE=all: mở thẳng trang Mọi ứng dụng (để thử)
+            self.page = if std::env::var("WDOCK_PAGE").is_ok_and(|p| p == "all") { Page::All } else { Page::Home };
+            self.page_at = None;
+            self.recent = crate::recent::load(REC_ROWS * 2);
         }
     }
 
@@ -127,19 +214,34 @@ impl Start {
         self.opened_at.is_some_and(|t| t.elapsed().as_millis() < 150)
     }
 
+    fn go(&mut self, page: Page) {
+        if self.page != page {
+            self.page_at = Some((Instant::now(), if page == Page::All { 1.0 } else { -1.0 }));
+            self.page = page;
+            self.jump = None;
+            self.hover_letter = None;
+        }
+    }
+
     /// Vẽ menu; `anchor` = góc dưới bên trái. Trả về ô của menu.
     pub fn ui(&mut self, ctx: &egui::Context, anchor: Pos2, screen: Rect, apps: &[AppEntry], cfg: &Config, acts: &mut Vec<Action>) -> Rect {
         let dark = ctx.global_style().visuals.dark_mode;
         let col = tokens::colors(&ctx.global_style().visuals);
+        let look = Look { ctx, col: &col, cfg, dark, tex_px: (40.0 * ctx.pixels_per_point()).ceil() as u32, now: crate::apps::now() };
         let q = fold(self.query.trim());
         let mut list: Vec<(u8, &AppEntry)> = apps.iter().filter_map(|a| if q.is_empty() { Some((0, a)) } else { score(a, &q).map(|s| (s, a)) }).collect();
         // xếp theo tên đã bỏ dấu: "Điện thoại" nằm cùng nhóm D, không bị đẩy xuống cuối
         list.sort_by_cached_key(|(sc, a)| (*sc, fold(&a.name)));
+        let pins: Vec<&AppEntry> = cfg.start_pins().iter().filter_map(|id| apps.iter().find(|a| &a.id == id)).collect();
+        let mut fresh: Vec<&AppEntry> = apps.iter().filter(|a| look.is_new(a)).collect();
+        fresh.sort_by(|a, b| b.added.cmp(&a.added).then_with(|| a.name.cmp(&b.name)));
+        fresh.truncate(NEW_MAX);
         if !q.is_empty() {
             self.jump = None;
         }
         let jumped = self.jump.as_ref().map(|(id, _, _)| id.clone());
         let mut close = false;
+        let mut go = None;
 
         let area = egui::Area::new(Id::unique("start"))
             .order(egui::Order::Foreground)
@@ -178,23 +280,86 @@ impl Start {
                             r.request_focus();
                         }
                         if ui.input(|i| i.key_pressed(Key::Enter)) {
-                            // đã nhảy tới chữ cái: mở app đang được đánh dấu
-                            let pick = jumped.as_ref().and_then(|id| list.iter().find(|(_, a)| &a.id == id)).or(list.first());
-                            if let Some((_, a)) = pick {
+                            // đang tìm: mở kết quả đầu; đã nhảy tới chữ cái: mở app đang được đánh dấu
+                            let pick = if !q.is_empty() {
+                                list.first().map(|(_, a)| *a)
+                            } else if self.page == Page::All {
+                                jumped.as_ref().and_then(|id| list.iter().find(|(_, a)| &a.id == id)).map(|(_, a)| *a)
+                            } else {
+                                None
+                            };
+                            if let Some(a) = pick {
                                 acts.push(Action::Launch(a.id.clone()));
                                 close = true;
                             }
                         }
                         ui.add_space(18.0);
-                        let title = if q.is_empty() { t!("start.all_apps") } else { t!("start.results") };
-                        ui.label(egui::RichText::new(title).font(FontId::new(14.0, w11ui::style::bold())));
-                        ui.add_space(8.0);
 
-                        let grid_h = ui.available_height() - 64.0;
-                        // thanh chữ cái bên phải (khi không tìm kiếm)
-                        let strip_w = if q.is_empty() { 22.0 } else { 0.0 };
-                        let grid_rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width() - strip_w, grid_h));
-                        if q.is_empty() {
+                        // thân menu (trên thanh dưới cùng), trượt nhẹ và hiện dần khi đổi trang
+                        let body = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), ui.available_height() - 64.0));
+                        let t = self.page_at.map_or(1.0, |(at, _)| (at.elapsed().as_secs_f32() / 0.2).min(1.0));
+                        if t < 1.0 {
+                            ctx.request_repaint();
+                        }
+                        let e = 1.0 - (1.0 - t).powi(3);
+                        let off = (1.0 - e) * 32.0 * self.page_at.map_or(0.0, |(_, d)| d);
+                        {
+                        let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body.translate(vec2(off, 0.0))).layout(egui::Layout::top_down(egui::Align::Min)));
+                        body_ui.set_clip_rect(body.expand2(vec2(8.0, 2.0)).intersect(ui.clip_rect()));
+                        body_ui.multiply_opacity(e);
+                        let ui = &mut body_ui;
+
+                        if !q.is_empty() {
+                            header(ui, &look, &t!("start.results"), None);
+                            let found: Vec<&AppEntry> = list.iter().map(|(_, a)| *a).collect();
+                            egui::ScrollArea::vertical().id_salt("start-results").auto_shrink([false, false]).show(ui, |ui| {
+                                if found.is_empty() {
+                                    ui.add_space(24.0);
+                                    ui.vertical_centered(|ui| ui.label(egui::RichText::new(t!("start.none")).color(col.text_secondary)));
+                                }
+                                close |= grid(ui, &look, &found, Sect::Results, &mut None, acts);
+                            });
+                        } else if self.page == Page::Home {
+                            if header(ui, &look, &t!("start.pinned"), Some((&t!("start.all_apps"), false))) {
+                                go = Some(Page::All);
+                            }
+                            // tắt Đề xuất: phần app ghim chiếm hết chỗ
+                            let pin_h = if cfg.recommended { TILE_H * PIN_ROWS as f32 + 4.0 } else { ui.available_height() };
+                            let (pin_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), pin_h), Sense::hover());
+                            let mut pin_ui = ui.new_child(egui::UiBuilder::new().max_rect(pin_rect).layout(egui::Layout::top_down(egui::Align::Min)));
+                            if pins.is_empty() {
+                                pin_ui.add_space(pin_h / 2.0 - 10.0);
+                                pin_ui.vertical_centered(|ui| ui.label(egui::RichText::new(t!("start.pinned_empty")).color(col.text_secondary)));
+                            } else {
+                                egui::ScrollArea::vertical().id_salt("start-pinned").max_height(pin_h).auto_shrink([false, false]).show(&mut pin_ui, |ui| {
+                                    close |= grid(ui, &look, &pins, Sect::Pinned, &mut None, acts);
+                                });
+                            }
+                            if cfg.recommended {
+                            ui.add_space(10.0);
+                            header(ui, &look, &t!("start.recommended"), None);
+                            let recs: Vec<Rec> = fresh.iter().map(|a| Rec::App(a)).chain(self.recent.iter().map(Rec::File)).take(REC_ROWS * 2).collect();
+                            if recs.is_empty() {
+                                ui.add_space(28.0);
+                                ui.vertical_centered(|ui| ui.label(egui::RichText::new(t!("start.recommended_empty")).color(col.text_secondary)));
+                            }
+                            let w = (ui.available_width() / 2.0).floor();
+                            for pair in recs.chunks(2) {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                    for r in pair {
+                                        close |= rec_item(ui, &look, r, vec2(w, REC_H), acts);
+                                    }
+                                });
+                            }
+                            }
+                        } else {
+                            if header(ui, &look, &t!("start.all_apps"), Some((&t!("start.back"), true))) {
+                                go = Some(Page::Home);
+                            }
+                            // thanh chữ cái bên phải
+                            let strip_w = 22.0;
+                            let grid_rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width() - strip_w, ui.available_height()));
                             let strip = Rect::from_min_max(pos2(grid_rect.right() + 4.0, grid_rect.top()), pos2(grid_rect.right() + strip_w, grid_rect.bottom()));
                             let (clicked, hovered) = alphabet(ui, strip, &list, &col);
                             if hovered.is_none() {
@@ -210,76 +375,22 @@ impl Start {
                             if let Some((id, _)) = clicked {
                                 self.jump = Some((id, Instant::now(), true));
                             }
+                            let all: Vec<&AppEntry> = list.iter().map(|(_, a)| *a).collect();
+                            let mut grid_ui = ui.new_child(egui::UiBuilder::new().max_rect(grid_rect).layout(egui::Layout::top_down(egui::Align::Min)));
+                            egui::ScrollArea::vertical().id_salt("start-all").max_height(grid_rect.height()).auto_shrink([false, false]).show(&mut grid_ui, |ui| {
+                                if !fresh.is_empty() {
+                                    sub_header(ui, &look, &t!("start.new_apps"));
+                                    close |= grid(ui, &look, &fresh, Sect::New, &mut None, acts);
+                                    ui.add_space(6.0);
+                                    sub_header(ui, &look, &t!("start.a_z"));
+                                }
+                                if all.is_empty() {
+                                    ui.add_space(24.0);
+                                    ui.vertical_centered(|ui| ui.label(egui::RichText::new(t!("start.none")).color(col.text_secondary)));
+                                }
+                                close |= grid(ui, &look, &all, Sect::All, &mut self.jump, acts);
+                            });
                         }
-                        {
-                        let mut grid_ui = ui.new_child(egui::UiBuilder::new().max_rect(grid_rect).layout(egui::Layout::top_down(egui::Align::Min)));
-                        let ui = &mut grid_ui;
-                        egui::ScrollArea::vertical().max_height(grid_h).auto_shrink([false, false]).show(ui, |ui| {
-                            if list.is_empty() {
-                                ui.add_space(24.0);
-                                ui.vertical_centered(|ui| ui.label(egui::RichText::new(t!("start.none")).color(col.text_secondary)));
-                            }
-                            let tile = vec2((ui.available_width() / COLS as f32).floor(), 88.0);
-                            let tex_px = (40.0 * ctx.pixels_per_point()).ceil() as u32;
-                            for row in list.chunks(COLS) {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 0.0;
-                                    for (_, a) in row {
-                                        let (rect, resp) = ui.allocate_exact_size(tile, Sense::click());
-                                        let p = ui.painter();
-                                        // trỏ vào: nền hiện dần, icon nhích lên và to nhẹ; bấm giữ: icon lún xuống
-                                        let hov = ctx.animate_bool_with_time(Id::unique(("start-tile", &a.id)), resp.hovered(), 0.12);
-                                        let down = resp.is_pointer_button_down_on();
-                                        if hov > 0.0 {
-                                            let fill = if down { col.subtle_pressed } else { col.subtle_hover };
-                                            p.rect_filled(rect.shrink(2.0), CornerRadius::same(6), fill.gamma_multiply(hov));
-                                        }
-                                        if let Some((id, at, scroll)) = &mut self.jump {
-                                            if *id == a.id {
-                                                if std::mem::take(scroll) {
-                                                    ui.scroll_to_rect(rect, Some(egui::Align::TOP));
-                                                }
-                                                // đánh dấu app vừa nhảy tới: nền nhấn nhạt + viền màu nhấn
-                                                let fade = (1.0 - at.elapsed().as_secs_f32() / 2.5).max(0.35);
-                                                p.rect(rect.shrink(2.0), CornerRadius::same(6), col.accent.gamma_multiply(0.12 * fade), Stroke::new(1.5, col.accent.gamma_multiply(fade)), egui::StrokeKind::Inside);
-                                                if fade > 0.35 {
-                                                    ctx.request_repaint();
-                                                }
-                                            }
-                                        }
-                                        let isz = 36.0 * (1.0 + 0.08 * hov) * if down { 0.92 } else { 1.0 };
-                                        let ir = Rect::from_center_size(pos2(rect.center().x, rect.top() + 28.0 - 2.0 * hov), vec2(isz, isz));
-                                        // khung như trên dock: icon đủ kiểu đứng trên cùng một nền
-                                        p.add(plate_tile(ctx, ir, tex_px, &col, cfg));
-                                        paint_icon(ctx, p, ir, a.icon.as_deref(), &a.id, tex_px, dark);
-                                        let font = FontId::proportional(tokens::TEXT_CAPTION);
-                                        let mut job = egui::text::LayoutJob::simple(a.name.clone(), font, col.text_primary, rect.width() - 8.0);
-                                        job.wrap.max_rows = 2;
-                                        job.halign = egui::Align::Center;
-                                        let g = ui.fonts_mut(|f| f.layout_job(job));
-                                        p.galley(pos2(rect.center().x, rect.top() + 52.0), g, col.text_primary);
-                                        if resp.clicked() {
-                                            acts.push(Action::Launch(a.id.clone()));
-                                            close = true;
-                                        }
-                                        resp.context_menu(|ui| {
-                                            ctxmenu::begin(ui);
-                                            if ctxmenu::item(ui, Some(Icon::Open), &t!("dock.open"), "", true).clicked() {
-                                                acts.push(Action::Launch(a.id.clone()));
-                                                close = true;
-                                                ui.close();
-                                            }
-                                            let (text, act) = if a.pinned { (t!("dock.unpin"), Action::Unpin(a.id.clone())) } else { (t!("dock.pin"), Action::Pin(a.id.clone())) };
-                                            if ctxmenu::item(ui, Some(Icon::Pin), &text, "", true).clicked() {
-                                                acts.push(act);
-                                                ui.close();
-                                            }
-                                        });
-                                    }
-                                });
-                            }
-                        });
-
                         }
                         // thanh dưới: người dùng + nút nguồn
                         let bottom = Rect::from_min_max(pos2(ui.min_rect().left() - 24.0, ui.max_rect().bottom() - 60.0), pos2(ui.max_rect().right() + 24.0, ui.max_rect().bottom()));
@@ -345,11 +456,228 @@ impl Start {
                 close = true;
             }
         }
+        if let Some(p) = go {
+            self.go(p);
+        }
         if close {
             self.open = false;
         }
         area.response.rect
     }
+}
+
+/// Dòng tiêu đề của một phần ("Đã ghim", "Mọi ứng dụng"…), có thể kèm nút nhỏ bên phải
+/// (`back`: mũi tên quay lại ở trước chữ, không thì dấu › ở sau). Trả nút đó có được bấm không.
+fn header(ui: &mut egui::Ui, look: &Look, title: &str, button: Option<(&str, bool)>) -> bool {
+    let col = look.col;
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+    ui.painter().text(pos2(r.left() + 4.0, r.center().y), Align2::LEFT_CENTER, title, FontId::new(14.0, w11ui::style::bold()), col.text_primary);
+    let mut clicked = false;
+    if let Some((text, back)) = button {
+        let font = FontId::proportional(tokens::TEXT_SMALL);
+        let g = ui.painter().layout_no_wrap(text.to_string(), font, col.text_primary);
+        let w = g.size().x + 12.0 + 12.0 + 6.0;
+        let br = Rect::from_min_size(pos2(r.right() - w, r.center().y - 12.0), vec2(w, 24.0));
+        let resp = ui.interact(br, Id::unique(("start-hdr-btn", text)), Sense::click());
+        let hov = look.ctx.animate_bool_with_time(Id::unique(("start-hdr-hov", text)), resp.hovered(), 0.12);
+        let fill = if resp.is_pointer_button_down_on() { col.fill_control_pressed } else { col.fill_control.lerp_to_gamma(col.fill_control_hover, hov) };
+        ui.painter().rect(br, CornerRadius::same(4), fill, Stroke::new(1.0, col.stroke_hairline), egui::StrokeKind::Inside);
+        let p = ui.painter();
+        if back {
+            w11ui::icons::paint(p, Rect::from_center_size(pos2(br.left() + 14.0, br.center().y), vec2(10.0, 10.0)), Icon::Back, col.text_primary);
+            p.galley(pos2(br.left() + 24.0, br.center().y - g.size().y / 2.0), g, col.text_primary);
+        } else {
+            p.galley(pos2(br.left() + 10.0, br.center().y - g.size().y / 2.0), g, col.text_primary);
+            w11ui::icons::paint(p, Rect::from_center_size(pos2(br.right() - 13.0, br.center().y), vec2(10.0, 10.0)), Icon::ChevronRight, col.text_primary);
+        }
+        clicked = resp.clicked();
+    }
+    ui.add_space(4.0);
+    clicked
+}
+
+/// Tiêu đề nhỏ trong một danh sách ("Mới cài đặt", "A–Z").
+fn sub_header(ui: &mut egui::Ui, look: &Look, title: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    ui.painter().text(pos2(r.left() + 6.0, r.center().y), Align2::LEFT_CENTER, title, FontId::new(tokens::TEXT_SMALL, w11ui::style::bold()), look.col.text_secondary);
+}
+
+/// Lưới app `COLS` cột. Trả có cần đóng menu không (đã mở app).
+fn grid(ui: &mut egui::Ui, look: &Look, apps: &[&AppEntry], sect: Sect, jump: &mut Option<(String, Instant, bool)>, acts: &mut Vec<Action>) -> bool {
+    let size = vec2((ui.available_width() / COLS as f32).floor(), TILE_H);
+    let mut close = false;
+    for (r, row) in apps.chunks(COLS).enumerate() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (c, a) in row.iter().enumerate() {
+                close |= tile(ui, look, a, sect, r * COLS + c, size, jump.as_mut(), acts);
+            }
+        });
+    }
+    close
+}
+
+/// Một ô app: icon trên khung như dock, tên ở dưới; menu chuột phải để ghim / bỏ ghim.
+#[allow(clippy::too_many_arguments)]
+fn tile(ui: &mut egui::Ui, look: &Look, a: &AppEntry, sect: Sect, index: usize, size: egui::Vec2, jump: Option<&mut (String, Instant, bool)>, acts: &mut Vec<Action>) -> bool {
+    let (ctx, col) = (look.ctx, look.col);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let p = ui.painter();
+    // trỏ vào: nền hiện dần, icon nhích lên và to nhẹ; bấm giữ: icon lún xuống
+    let hov = ctx.animate_bool_with_time(Id::unique(("start-tile", sect, &a.id)), resp.hovered(), 0.12);
+    let down = resp.is_pointer_button_down_on();
+    if hov > 0.0 {
+        let fill = if down { col.subtle_pressed } else { col.subtle_hover };
+        p.rect_filled(rect.shrink(2.0), CornerRadius::same(6), fill.gamma_multiply(hov));
+    }
+    if let Some((id, at, scroll)) = jump {
+        if *id == a.id {
+            if std::mem::take(scroll) {
+                ui.scroll_to_rect(rect, Some(egui::Align::TOP));
+            }
+            // đánh dấu app vừa nhảy tới: nền nhấn nhạt + viền màu nhấn
+            let fade = (1.0 - at.elapsed().as_secs_f32() / 2.5).max(0.35);
+            p.rect(rect.shrink(2.0), CornerRadius::same(6), col.accent.gamma_multiply(0.12 * fade), Stroke::new(1.5, col.accent.gamma_multiply(fade)), egui::StrokeKind::Inside);
+            if fade > 0.35 {
+                ctx.request_repaint();
+            }
+        }
+    }
+    let isz = 36.0 * (1.0 + 0.08 * hov) * if down { 0.92 } else { 1.0 };
+    let ir = Rect::from_center_size(pos2(rect.center().x, rect.top() + 28.0 - 2.0 * hov), vec2(isz, isz));
+    // khung như trên dock: icon đủ kiểu đứng trên cùng một nền
+    p.add(plate_tile(ctx, ir, look.tex_px, col, look.cfg));
+    paint_icon(ctx, p, ir, a.icon.as_deref(), &a.id, look.tex_px, look.dark);
+    // app mới cài: chấm màu nhấn ở góc icon (ở nhóm "Mới cài đặt" thì đã rõ, không cần)
+    if sect != Sect::New && look.is_new(a) {
+        p.circle(ir.right_top() + vec2(-1.0, 1.0), 4.0, col.accent, Stroke::new(1.5, col.surface_window));
+    }
+    let font = FontId::proportional(tokens::TEXT_CAPTION);
+    let mut job = egui::text::LayoutJob::simple(a.name.clone(), font, col.text_primary, rect.width() - 8.0);
+    job.wrap.max_rows = 2;
+    job.halign = egui::Align::Center;
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    p.galley(pos2(rect.center().x, rect.top() + 52.0), g, col.text_primary);
+    let mut close = false;
+    if resp.clicked() {
+        acts.push(Action::Launch(a.id.clone()));
+        close = true;
+    }
+    resp.context_menu(|ui| {
+        ctxmenu::begin(ui);
+        if ctxmenu::item(ui, Some(Icon::Open), &t!("dock.open"), "", true).clicked() {
+            acts.push(Action::Launch(a.id.clone()));
+            close = true;
+            ui.close();
+        }
+        if sect == Sect::Pinned && index > 0 && ctxmenu::item(ui, Some(Icon::Up), &t!("start.move_front"), "", true).clicked() {
+            acts.push(Action::StartFront(a.id.clone()));
+            ui.close();
+        }
+        app_pin_items(ui, a, acts);
+    });
+    close
+}
+
+/// Các mục ghim / bỏ ghim (menu Start, dock) trong menu chuột phải của một app.
+fn app_pin_items(ui: &mut egui::Ui, a: &AppEntry, acts: &mut Vec<Action>) {
+    let (text, act) = if a.start_pinned { (t!("start.unpin"), Action::UnpinStart(a.id.clone())) } else { (t!("start.pin"), Action::PinStart(a.id.clone())) };
+    if ctxmenu::item(ui, Some(Icon::Pin), &text, "", true).clicked() {
+        acts.push(act);
+        ui.close();
+    }
+    let (text, act) = if a.pinned { (t!("dock.unpin"), Action::Unpin(a.id.clone())) } else { (t!("dock.pin"), Action::Pin(a.id.clone())) };
+    if ctxmenu::item(ui, Some(Icon::Pin), &text, "", true).clicked() {
+        acts.push(act);
+        ui.close();
+    }
+}
+
+/// Một mục của phần Đề xuất: icon bên trái, tên và dòng phụ (mới cài / mở lúc nào) bên phải.
+fn rec_item(ui: &mut egui::Ui, look: &Look, rec: &Rec, size: egui::Vec2, acts: &mut Vec<Action>) -> bool {
+    let (ctx, col) = (look.ctx, look.col);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let key = match rec {
+        Rec::App(a) => a.id.clone(),
+        Rec::File(f) => f.path.display().to_string(),
+    };
+    let hov = ctx.animate_bool_with_time(Id::unique(("start-rec", &key)), resp.hovered(), 0.12);
+    let down = resp.is_pointer_button_down_on();
+    let p = ui.painter();
+    if hov > 0.0 {
+        let fill = if down { col.subtle_pressed } else { col.subtle_hover };
+        p.rect_filled(rect.shrink(2.0), CornerRadius::same(6), fill.gamma_multiply(hov));
+    }
+    let isz = 32.0 * if down { 0.92 } else { 1.0 };
+    let ir = Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), vec2(isz, isz));
+    let (name, sub) = match rec {
+        Rec::App(a) => {
+            p.add(plate_tile(ctx, ir, look.tex_px, col, look.cfg));
+            paint_icon(ctx, p, ir, a.icon.as_deref(), &a.id, look.tex_px, look.dark);
+            (a.name.clone(), t!("start.new_app"))
+        }
+        Rec::File(f) => {
+            paint_file_icon(ctx, p, ir, &f.icons, look.tex_px, col);
+            (f.name.clone(), ago(look.now, f.when))
+        }
+    };
+    let x = ir.right() + 12.0;
+    let w = rect.right() - 8.0 - x;
+    let line = |text: String, size: f32, color: Color32| {
+        let mut job = egui::text::LayoutJob::simple_singleline(text, FontId::proportional(size), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(w);
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    let g1 = line(name, tokens::TEXT_SMALL, col.text_primary);
+    let g2 = line(sub, tokens::TEXT_CAPTION, col.text_secondary);
+    let top = rect.center().y - (g1.size().y + g2.size().y + 2.0) / 2.0;
+    let h1 = g1.size().y;
+    p.galley(pos2(x, top), g1, col.text_primary);
+    p.galley(pos2(x, top + h1 + 2.0), g2, col.text_secondary);
+    let mut close = false;
+    let open = match rec {
+        Rec::App(a) => Action::Launch(a.id.clone()),
+        Rec::File(f) => Action::OpenFile(f.path.clone()),
+    };
+    if resp.clicked() {
+        acts.push(open.clone());
+        close = true;
+    }
+    resp.on_hover_text_at_pointer(match rec {
+        Rec::App(a) => a.name.clone(),
+        Rec::File(f) => f.path.display().to_string(),
+    })
+    .context_menu(|ui| {
+        ctxmenu::begin(ui);
+        if ctxmenu::item(ui, Some(Icon::Open), &t!("dock.open"), "", true).clicked() {
+            acts.push(open.clone());
+            close = true;
+            ui.close();
+        }
+        match rec {
+            Rec::App(a) => app_pin_items(ui, a, acts),
+            Rec::File(f) => {
+                if ctxmenu::item(ui, Some(Icon::Folder), &t!("start.show_in_folder"), "", true).clicked() {
+                    acts.push(Action::ShowInFolder(f.path.clone()));
+                    close = true;
+                    ui.close();
+                }
+            }
+        }
+    });
+    close
+}
+
+/// Icon của một file theo MIME type (tên đầu tiên có trong icon theme); chưa có thì hình tài liệu.
+fn paint_file_icon(ctx: &egui::Context, p: &egui::Painter, r: Rect, names: &[String], tex_px: u32, col: &tokens::Colors) {
+    for n in names {
+        if let Some(uri) = w11ui::xdg::icon_uri_ready(n) {
+            if crate::dock::paint_uri(ctx, p, r, &uri, tex_px, Color32::WHITE) != Some(false) {
+                return;
+            }
+        }
+    }
+    w11ui::icons::paint(p, r.shrink(r.width() * 0.2), Icon::Documents, col.text_secondary);
 }
 
 /// Biểu tượng nguồn: vòng tròn hở ở trên + vạch đứng.
@@ -473,7 +801,7 @@ mod tests {
 
     #[test]
     fn search() {
-        let a = AppEntry { id: "firefox.desktop".into(), name: "Trình duyệt Firefox".into(), generic: Some("Web Browser".into()), icon: None, pinned: false };
+        let a = AppEntry { id: "firefox.desktop".into(), name: "Trình duyệt Firefox".into(), generic: Some("Web Browser".into()), icon: None, pinned: false, start_pinned: false, added: 0 };
         assert_eq!(score(&a, &fold("trinh")), Some(0));
         assert_eq!(score(&a, &fold("fire")), Some(1));
         assert_eq!(score(&a, "web"), Some(3));

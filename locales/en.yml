@@ -18,9 +18,26 @@ dock:
   edit_config: Edit config file
   quit: Quit dock
 start:
+  pinned: Pinned
+  pinned_empty: Right-click an app in All apps to pin it here
+  recommended: Recommended
+  recommended_empty: Files you open and apps you install show up here
+  all_apps: All apps
+  back: Back
+  new_apps: Recently installed
+  new_app: Recently installed
+  a_z: A–Z
+  pin: Pin to Start
+  unpin: Unpin from Start
+  move_front: Move to front
+  show_in_folder: Open file location
+  just_now: Just now
+  min_ago: "%{n} min ago"
+  hours_ago: "%{n} h ago"
+  yesterday: Yesterday
+  days_ago: "%{n} days ago"
   button: Start
   search: Type here to search
-  all_apps: All apps
   results: Best matches
   none: No apps found
 power:
@@ -64,6 +81,9 @@ set:
   magnify: Grow to
   previews: Window previews
   behavior: Behavior
+  start_menu: Start menu
+  recommended: Show Recommended
+  recommended_desc: Newly installed apps and recently opened files below the pinned apps
   genie: Genie minimize (macOS)
   genie_desc: "Windows bend and pour into their dock icon; off uses KDE's Squash"
   genie_ms: Genie duration

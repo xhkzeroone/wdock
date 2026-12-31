@@ -261,6 +261,12 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                 });
             });
 
+            section(ui, t!("set.start_menu"), |ui, c| {
+                c.row(ui, &t!("set.recommended"), Some(&t!("set.recommended_desc")), |ui| {
+                    toggle(ui, &mut cfg.recommended);
+                });
+            });
+
             section(ui, t!("set.behavior"), |ui, c| {
                 c.row(ui, &t!("set.screen"), None, |ui| {
                     let label = |o: &str| match o {
@@ -359,8 +365,8 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
             ui.horizontal(|ui| {
                 if ui.add(w11ui::button::standard(t!("set.reset"))).clicked() {
                     // giữ app đã ghim và chỗ hiện dock
-                    let keep = (std::mem::take(&mut cfg.pinned), std::mem::take(&mut cfg.output), std::mem::take(&mut cfg.screens));
-                    *cfg = Config { pinned: keep.0, output: keep.1, screens: keep.2, ..Config::default() };
+                    let keep = (std::mem::take(&mut cfg.pinned), std::mem::take(&mut cfg.output), std::mem::take(&mut cfg.screens), cfg.start_pinned.take());
+                    *cfg = Config { pinned: keep.0, output: keep.1, screens: keep.2, start_pinned: keep.3, ..Config::default() };
                 }
             });
             });

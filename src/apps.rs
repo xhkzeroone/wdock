@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
@@ -17,6 +19,54 @@ pub struct Apps {
     by_exec: HashMap<String, String>,
     /// desktop file ID → các mục `[Desktop Action …]` (cửa sổ riêng tư mới, soạn thư…)
     actions: HashMap<String, Vec<AppAction>>,
+    /// desktop file ID → lúc dock thấy app lần đầu (giây Unix); chỉ app mới cài sau lần chạy đầu.
+    added: HashMap<String, u64>,
+}
+
+/// Giây Unix hiện tại.
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// `~/.local/state/wdock/seen.json`: desktop file ID → lúc thấy lần đầu (0 = có sẵn từ trước).
+fn seen_path() -> PathBuf {
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| w11ui::xdg::home_dir().join(".local/state"));
+    base.join("wdock/seen.json")
+}
+
+/// Ghi nhận các app chưa thấy bao giờ (lúc thấy = `now`); lần đầu (chưa có file) thì mọi app đều
+/// tính là có sẵn. Trả các app thấy lần đầu khác 0.
+fn track_seen(ids: &[&str], now: u64) -> HashMap<String, u64> {
+    let p = seen_path();
+    let old: Option<HashMap<String, u64>> = fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok());
+    let first = old.is_none();
+    let mut seen = old.unwrap_or_default();
+    let mut changed = first;
+    for id in ids {
+        if !seen.contains_key(*id) {
+            seen.insert(id.to_string(), if first { 0 } else { now });
+            changed = true;
+        }
+    }
+    if changed {
+        if let Some(d) = p.parent() {
+            let _ = fs::create_dir_all(d);
+        }
+        let tmp = p.with_extension("json.tmp");
+        if let Ok(t) = serde_json::to_string(&seen) {
+            let _ = fs::write(&tmp, t).and_then(|_| fs::rename(&tmp, &p));
+        }
+    }
+    seen.retain(|_, t| *t > 0);
+    seen
+}
+
+/// Dấu thời gian của các thư mục `applications` (đổi khi cài / gỡ app): khác thì đọc lại danh sách app.
+pub fn dirs_stamp() -> Vec<Option<SystemTime>> {
+    w11ui::xdg::data_dirs().iter().map(|d| fs::metadata(d.join("applications")).and_then(|m| m.modified()).ok()).collect()
 }
 
 /// Một mục của `Actions=` trong desktop entry: việc riêng của app, hiện trong menu chuột phải
@@ -106,7 +156,9 @@ impl Apps {
                 by_exec.entry(b).or_insert_with(|| app.id.clone());
             }
         }
-        Apps { db, by_id, by_wmclass, by_last, by_exec, actions }
+        let ids: Vec<&str> = db.all().iter().map(|a| a.id.as_str()).collect();
+        let added = track_seen(&ids, now());
+        Apps { db, by_id, by_wmclass, by_last, by_exec, actions, added }
     }
 
     /// Desktop action của app (rỗng nếu không có).
@@ -115,7 +167,7 @@ impl Apps {
     }
 
     /// Mọi app hiện trong menu, cho menu Start.
-    pub fn entries(&self, pinned: &[String]) -> Vec<crate::start::AppEntry> {
+    pub fn entries(&self, pinned: &[String], start_pins: &[String]) -> Vec<crate::start::AppEntry> {
         self.db
             .all()
             .into_iter()
@@ -125,6 +177,8 @@ impl Apps {
                 generic: a.generic_name.clone(),
                 icon: a.icon.clone(),
                 pinned: pinned.contains(&a.id),
+                start_pinned: start_pins.contains(&a.id),
+                added: self.added.get(&a.id).copied().unwrap_or(0),
             })
             .collect()
     }

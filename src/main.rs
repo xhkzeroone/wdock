@@ -18,6 +18,7 @@ mod glass;
 mod ime;
 mod kwin;
 mod preview;
+mod recent;
 mod settings;
 mod start;
 mod windows;
@@ -179,6 +180,8 @@ pub struct State {
     cfg: Config,
     cfg_mtime: Option<SystemTime>,
     apps: Apps,
+    /// Dấu thời gian các thư mục `applications`: đổi (cài / gỡ app) thì đọc lại danh sách app.
+    apps_stamp: Vec<Option<SystemTime>>,
     app_of: HashMap<String, Option<String>>,
     dock: Dock,
     exit: bool,
@@ -365,6 +368,31 @@ impl State {
                 self.cfg.pinned.retain(|p| p != &id);
                 self.save_cfg();
             }
+            Action::PinStart(id) => {
+                let v = self.cfg.start_pins_mut();
+                if !v.contains(&id) {
+                    v.push(id);
+                    self.save_cfg();
+                }
+            }
+            Action::UnpinStart(id) => {
+                self.cfg.start_pins_mut().retain(|p| p != &id);
+                self.save_cfg();
+            }
+            Action::StartFront(id) => {
+                let v = self.cfg.start_pins_mut();
+                v.retain(|p| p != &id);
+                v.insert(0, id);
+                self.save_cfg();
+            }
+            Action::OpenFile(p) => {
+                use std::os::unix::process::CommandExt;
+                match std::process::Command::new("xdg-open").arg(&p).process_group(0).spawn() {
+                    Ok(c) => apps::reap(c),
+                    Err(e) => eprintln!("wdock: xdg-open {}: {e}", p.display()),
+                }
+            }
+            Action::ShowInFolder(p) => w11ui::xdg::show_in_folder(&p),
             Action::Move { from, to } => {
                 // chỉ số tính trên các app ghim đang hiện (app ghim đã gỡ cài thì không có ô)
                 let shown: Vec<String> = self.cfg.pinned.iter().filter(|id| self.apps.get(id).is_some()).cloned().collect();
@@ -425,8 +453,15 @@ impl State {
         self.cfg_mtime = mtime(&config::path());
     }
 
-    /// File cấu hình bị sửa tay: đọc lại.
+    /// File cấu hình bị sửa tay: đọc lại. App được cài / gỡ: đọc lại danh sách app.
     fn check_config(&mut self) {
+        let stamp = apps::dirs_stamp();
+        if stamp != self.apps_stamp {
+            self.apps_stamp = stamp;
+            self.apps = Apps::load();
+            self.app_of.clear();
+            self.dirty = true;
+        }
         let t = mtime(&config::path());
         if t != self.cfg_mtime {
             self.cfg_mtime = t;
@@ -598,7 +633,7 @@ impl State {
 
         self.take_thumbs();
         let items = self.items();
-        let entries = if self.dock.start.open { self.apps.entries(&self.cfg.pinned) } else { vec![] };
+        let entries = if self.dock.start.open { self.apps.entries(&self.cfg.pinned, self.cfg.start_pins()) } else { vec![] };
         let mut cfg = self.cfg.clone();
         let mut frame = None;
         let dock = &mut self.dock;
@@ -906,6 +941,7 @@ fn main() {
         cfg_mtime: mtime(&config::path()),
         cfg,
         apps,
+        apps_stamp: apps::dirs_stamp(),
         app_of: HashMap::new(),
         dock: Dock::new(),
         exit: false,

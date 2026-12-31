@@ -18,9 +18,26 @@ dock:
   edit_config: Sửa file cấu hình
   quit: Thoát dock
 start:
+  pinned: Đã ghim
+  pinned_empty: Bấm chuột phải vào một app trong Mọi ứng dụng để ghim vào đây
+  recommended: Đề xuất
+  recommended_empty: File bạn mở và app mới cài sẽ hiện ở đây
+  all_apps: Mọi ứng dụng
+  back: Quay lại
+  new_apps: Mới cài đặt
+  new_app: Mới cài đặt
+  a_z: A–Z
+  pin: Ghim vào Start
+  unpin: Bỏ ghim khỏi Start
+  move_front: Đưa lên đầu
+  show_in_folder: Mở thư mục chứa file
+  just_now: Vừa xong
+  min_ago: "%{n} phút trước"
+  hours_ago: "%{n} giờ trước"
+  yesterday: Hôm qua
+  days_ago: "%{n} ngày trước"
   button: Start
   search: Nhập để tìm kiếm
-  all_apps: Mọi ứng dụng
   results: Kết quả phù hợp nhất
   none: Không tìm thấy ứng dụng
 power:
@@ -64,6 +81,9 @@ set:
   magnify: Phóng tới
   previews: Xem trước cửa sổ
   behavior: Hoạt động
+  start_menu: Menu Start
+  recommended: Hiện mục Đề xuất
+  recommended_desc: App mới cài và file mở gần đây, dưới các app đã ghim
   genie: Thu nhỏ kiểu Genie (macOS)
   genie_desc: "Cửa sổ uốn cong rồi hút vào icon trên dock; tắt thì dùng Squash của KDE"
   genie_ms: Thời lượng Genie
