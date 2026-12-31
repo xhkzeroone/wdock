@@ -310,6 +310,35 @@ impl State {
         }
     }
 
+    /// Mở file bằng app mặc định, như mở app: xin activation token trước để cửa sổ của app đó
+    /// được đưa lên, kể cả khi nó chỉ thêm tab vào cửa sổ đang mở (xdg-open trên Plasma đi qua
+    /// kde-open, làm rơi token). Không có app mặc định thì dùng xdg-open.
+    fn open_file(&mut self, p: std::path::PathBuf, qh: &QueueHandle<State>) {
+        let Some(id) = self.apps.default_for(&p) else {
+            return self.act(Action::OpenFileXdg(p), qh);
+        };
+        match (&self.activation, &self.seat, self.last_serial) {
+            (Some(act), Some(seat), Some(serial)) => act.request_token(
+                qh,
+                RequestData {
+                    app_id: Some(id.trim_end_matches(".desktop").to_string()),
+                    seat_and_serial: Some((seat.clone(), serial)),
+                    surface: Some(self.surface().clone()),
+                    udata: format!("{OPEN_FILE}{id}\n{}", p.display()),
+                },
+            ),
+            _ => self.spawn_file(&id, &p, None),
+        }
+    }
+
+    fn spawn_file(&self, id: &str, p: &std::path::Path, token: Option<&str>) {
+        if let Some(app) = self.apps.get(id) {
+            if let Err(e) = apps::launch_files(app, &[p.to_path_buf()], token) {
+                eprintln!("wdock: không mở được {} bằng {id}: {e}", p.display());
+            }
+        }
+    }
+
     fn spawn(&self, id: &str, action: Option<&str>, token: Option<&str>) {
         if let Some(app) = self.apps.get(id) {
             let act = action.and_then(|x| self.apps.actions(id).iter().find(|a| a.id == x));
@@ -325,6 +354,21 @@ impl State {
             if let Some(a) = &it.app {
                 it.actions = self.apps.actions(a).iter().map(|x| Task { id: x.id.clone(), name: x.name.clone(), icon: x.icon.clone() }).collect();
             }
+        }
+    }
+
+    /// Mở app từ menu Start: có cửa sổ rồi thì chỉ đưa cửa sổ dùng gần nhất lên, không mở thêm.
+    fn open_app(&mut self, id: &str, qh: &QueueHandle<State>) {
+        let items = self.items();
+        let recent = items
+            .iter()
+            .filter(|i| i.app.as_deref() == Some(id))
+            .flat_map(|i| i.windows.iter())
+            .min_by_key(|w| self.windows.recency(w.key))
+            .map(|w| w.key);
+        match recent {
+            Some(w) => self.windows.activate(w, self.seat.as_ref()),
+            None => self.launch(id, qh),
         }
     }
 
@@ -365,6 +409,7 @@ impl State {
     fn act(&mut self, a: Action, qh: &QueueHandle<State>) {
         match a {
             Action::Launch(id) => self.launch(&id, qh),
+            Action::Open(id) => self.open_app(&id, qh),
             Action::LaunchAction(id, x) => self.launch_action(&id, Some(&x), qh),
             Action::Click(key) => self.click(&key, qh),
             Action::Activate(w) => self.windows.activate(w, self.seat.as_ref()),
@@ -396,7 +441,8 @@ impl State {
                 v.insert(0, id);
                 self.save_cfg();
             }
-            Action::OpenFile(p) => {
+            Action::OpenFile(p) => self.open_file(p, qh),
+            Action::OpenFileXdg(p) => {
                 let argv = ["xdg-open".to_string(), p.display().to_string()];
                 match apps::detached(&argv, "xdg-open").spawn() {
                     Ok(c) => apps::reap(c),
@@ -1339,9 +1385,16 @@ impl KeyboardHandler for State {
     }
 }
 
+/// Đầu `udata` của token xin để mở file: `{OPEN_FILE}{app id}\n{đường dẫn}`.
+const OPEN_FILE: &str = "\u{1}open-file:";
+
 impl ActivationHandler for State {
     type RequestUdata = String;
     fn new_token(&mut self, token: String, data: &RequestData<String>) {
+        if let Some((id, path)) = data.udata.strip_prefix(OPEN_FILE).and_then(|r| r.split_once('\n')) {
+            self.spawn_file(id, std::path::Path::new(path), Some(&token));
+            return;
+        }
         let (id, action) = match data.udata.split_once('\n') {
             Some((id, a)) => (id, Some(a)),
             None => (data.udata.as_str(), None),

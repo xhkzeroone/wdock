@@ -25,7 +25,7 @@ pub fn open() {
     let db = w11ui::xdg::AppDb::load();
     match db.default_for("inode/directory") {
         Some(app) if app.id.starts_with("fexplorer") => {
-            if let Err(e) = crate::apps::launch_files(app, &[files]) {
+            if let Err(e) = crate::apps::launch_files(app, &[files], None) {
                 eprintln!("wdock: không mở được thùng rác: {e}");
             }
         }

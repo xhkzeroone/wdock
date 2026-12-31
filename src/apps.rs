@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -183,6 +183,11 @@ impl Apps {
             .collect()
     }
 
+    /// Desktop file ID của app mặc định mở `path` (theo MIME, mimeapps.list).
+    pub fn default_for(&self, path: &Path) -> Option<String> {
+        self.db.default_for(&w11ui::xdg::mime_of(path)).map(|a| a.id.clone())
+    }
+
     pub fn get(&self, id: &str) -> Option<&DesktopApp> {
         self.db.get(id)
     }
@@ -283,8 +288,8 @@ pub fn launch(app: &DesktopApp, action: Option<&AppAction>, token: Option<&str>)
 }
 
 /// Như [`launch`], kèm các file (nối vào cuối câu lệnh).
-pub fn launch_files(app: &DesktopApp, files: &[PathBuf]) -> std::io::Result<()> {
-    launch_with(app, None, files, None)
+pub fn launch_files(app: &DesktopApp, files: &[PathBuf], token: Option<&str>) -> std::io::Result<()> {
+    launch_with(app, None, files, token)
 }
 
 fn launch_with(app: &DesktopApp, action: Option<&AppAction>, files: &[PathBuf], token: Option<&str>) -> std::io::Result<()> {

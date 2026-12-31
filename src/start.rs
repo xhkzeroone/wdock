@@ -289,7 +289,7 @@ impl Start {
                                 None
                             };
                             if let Some(a) = pick {
-                                acts.push(Action::Launch(a.id.clone()));
+                                acts.push(Action::Open(a.id.clone()));
                                 close = true;
                             }
                         }
@@ -560,13 +560,13 @@ fn tile(ui: &mut egui::Ui, look: &Look, a: &AppEntry, sect: Sect, index: usize, 
     p.galley(pos2(rect.center().x, rect.top() + 52.0), g, col.text_primary);
     let mut close = false;
     if resp.clicked() {
-        acts.push(Action::Launch(a.id.clone()));
+        acts.push(Action::Open(a.id.clone()));
         close = true;
     }
     resp.context_menu(|ui| {
         ctxmenu::begin(ui);
         if ctxmenu::item(ui, Some(Icon::Open), &t!("dock.open"), "", true).clicked() {
-            acts.push(Action::Launch(a.id.clone()));
+            acts.push(Action::Open(a.id.clone()));
             close = true;
             ui.close();
         }
@@ -636,7 +636,7 @@ fn rec_item(ui: &mut egui::Ui, look: &Look, rec: &Rec, size: egui::Vec2, acts: &
     p.galley(pos2(x, top + h1 + 2.0), g2, col.text_secondary);
     let mut close = false;
     let open = match rec {
-        Rec::App(a) => Action::Launch(a.id.clone()),
+        Rec::App(a) => Action::Open(a.id.clone()),
         Rec::File(f) => Action::OpenFile(f.path.clone()),
     };
     if resp.clicked() {

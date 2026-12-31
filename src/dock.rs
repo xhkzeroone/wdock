@@ -62,6 +62,9 @@ pub const NEW_WINDOW_ACTION: &str = "new-window";
 pub enum Action {
     /// Chạy app (desktop file ID).
     Launch(String),
+    /// Mở app từ menu Start: đã có cửa sổ thì đưa cửa sổ dùng gần nhất lên (bung ra nếu đang
+    /// thu nhỏ), chưa có thì chạy app.
+    Open(String),
     /// Chạy một desktop action của app: (desktop file ID, id của action).
     LaunchAction(String, String),
     /// Bấm vào ô có cửa sổ: kích hoạt / thu nhỏ / xoay vòng (xem `main`).
@@ -77,6 +80,8 @@ pub enum Action {
     StartFront(String),
     /// Mở file (gần đây) bằng app mặc định của nó.
     OpenFile(std::path::PathBuf),
+    /// Mở bằng xdg-open (không có app mặc định trong danh sách app).
+    OpenFileXdg(std::path::PathBuf),
     /// Mở thư mục chứa file, chọn sẵn file.
     ShowInFolder(std::path::PathBuf),
     /// Đưa app ghim `from` tới vị trí `to` trong danh sách ghim.
