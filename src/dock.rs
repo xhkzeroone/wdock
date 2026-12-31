@@ -94,6 +94,8 @@ enum Menu {
     Item(String),
     Dock(Pos2),
     Settings,
+    /// Hộp thoại hỏi lại trước khi dọn sạch thùng rác.
+    ConfirmTrash,
 }
 
 /// Kết quả của một khung hình.
@@ -437,7 +439,7 @@ impl Dock {
 
         // vùng nhận chuột
         out.tall = self.menu.is_some() || self.start.open;
-        out.keyboard = self.start.open;
+        out.keyboard = self.start.open || matches!(self.menu, Some(Menu::ConfirmTrash));
         out.input = if out.tall {
             screen
         } else if hide > 0.5 {
@@ -754,7 +756,7 @@ impl Dock {
                 None => None,
             },
             Some(Menu::Dock(p)) => Some((pos2(p.x, bar.top() - 8.0), None)),
-            Some(Menu::Settings) => None,
+            Some(Menu::Settings) | Some(Menu::ConfirmTrash) => None,
             None => None,
         };
         if matches!(self.menu, Some(Menu::Settings)) {
@@ -782,6 +784,28 @@ impl Dock {
                 out.actions.push(Action::Config);
                 ctx.request_repaint();
             }
+        } else if matches!(self.menu, Some(Menu::ConfirmTrash)) {
+            let r = egui::Area::new(Id::unique("trash_confirm"))
+                .order(egui::Order::Foreground)
+                .pivot(Align2::CENTER_CENTER)
+                .fixed_pos(screen.center())
+                .constrain_to(screen.shrink(8.0))
+                .show(ctx, |ui| confirm_trash(ui, self.trash, dark, &col, cfg));
+            let rect = r.response.rect;
+            if cfg.blur {
+                out.blur.push((rect, 8.0));
+            }
+            let outside = ctx.input(|i| i.pointer.any_pressed())
+                && pointer.is_some_and(|p| !rect.contains(p))
+                && self.menu_opened.is_some_and(|t| now - t > Duration::from_millis(150));
+            let answer = r.inner.or_else(|| (outside || ctx.input(|i| i.key_pressed(egui::Key::Escape))).then_some(false));
+            if let Some(yes) = answer {
+                if yes {
+                    out.actions.push(Action::EmptyTrash);
+                }
+                self.menu = None;
+                ctx.request_repaint();
+            }
         } else if target.is_none() {
             self.menu = None;
         }
@@ -794,11 +818,11 @@ impl Dock {
                 .show(ctx, |ui| {
                     ctxmenu::panel(ui, |ui| match idx {
                         Some(i) if items[i].key == crate::trash::KEY => trash_menu(ui, self.trash, &mut out.actions),
-                        Some(i) => item_menu(ui, &items[i], &mut out.actions),
-                        None => dock_menu(ui, &mut out.actions),
+                        Some(i) => with_no_confirm(item_menu(ui, &items[i], &mut out.actions)),
+                        None => with_no_confirm(dock_menu(ui, &mut out.actions)),
                     })
                 });
-            let (done, open_settings) = area.inner;
+            let (done, open_settings, confirm) = area.inner;
             let menu_rect = area.response.rect;
             if cfg.blur {
                 out.blur.push((menu_rect, 8.0));
@@ -826,9 +850,12 @@ impl Dock {
                 self.menu = Some(Menu::Settings);
                 self.menu_opened = Some(now);
             }
+            if confirm {
+                self.menu = Some(Menu::ConfirmTrash);
+                self.menu_opened = Some(now);
+            }
             if self.menu.is_none() {
                 ctx.data_mut(|d| d.remove::<Instant>(Id::unique("menu_away")));
-                ctx.data_mut(|d| d.remove::<bool>(Id::unique("trash_armed")));
                 ctx.request_repaint();
             }
         }
@@ -1171,31 +1198,67 @@ fn item_menu(ui: &mut egui::Ui, it: &Item, acts: &mut Vec<Action>) -> (bool, boo
     (done, false)
 }
 
-/// Menu của ô thùng rác. Dọn sạch xoá hẳn, không lấy lại được: lần bấm đầu chỉ đổi dòng thành lời
-/// hỏi lại (menu vẫn mở), bấm lần nữa mới xoá. Trả (đã chọn một mục, mở bảng cài đặt).
-fn trash_menu(ui: &mut egui::Ui, count: usize, acts: &mut Vec<Action>) -> (bool, bool) {
-    let armed_id = Id::unique("trash_armed");
+fn with_no_confirm((done, settings): (bool, bool)) -> (bool, bool, bool) {
+    (done, settings, false)
+}
+
+/// Menu của ô thùng rác. Trả (đã chọn một mục, mở bảng cài đặt, hỏi lại trước khi dọn sạch).
+fn trash_menu(ui: &mut egui::Ui, count: usize, acts: &mut Vec<Action>) -> (bool, bool, bool) {
     if ctxmenu::item(ui, Some(Icon::Open), &t!("dock.open_trash"), "", true).clicked() {
         acts.push(Action::Click(crate::trash::KEY.into()));
-        ui.ctx().data_mut(|d| d.remove::<bool>(armed_id));
-        return (true, false);
+        return (true, false, false);
     }
-    let armed = count > 0 && ui.ctx().data(|d| d.get_temp::<bool>(armed_id)).unwrap_or(false);
-    let text = if armed { t!("dock.empty_trash_confirm", n = count) } else { t!("dock.empty_trash") };
-    if ctxmenu::item(ui, Some(Icon::Trash), &text, "", count > 0).clicked() {
-        if armed {
-            acts.push(Action::EmptyTrash);
-            ui.ctx().data_mut(|d| d.remove::<bool>(armed_id));
-            return (true, false);
-        }
-        ui.ctx().data_mut(|d| d.insert_temp(armed_id, true));
+    if ctxmenu::item(ui, Some(Icon::Trash), &t!("dock.empty_trash"), "", count > 0).clicked() {
+        return (true, false, true);
     }
     ctxmenu::separator(ui);
     if ctxmenu::item(ui, Some(Icon::Settings), &t!("dock.settings"), "", true).clicked() {
-        ui.ctx().data_mut(|d| d.remove::<bool>(armed_id));
-        return (true, true);
+        return (true, true, false);
     }
-    (false, false)
+    (false, false, false)
+}
+
+/// Hộp thoại hỏi lại trước khi dọn sạch thùng rác: xoá hẳn, không lấy lại được. Nút mặc định
+/// (được chọn sẵn) là Huỷ. Trả `Some(true)` = xoá, `Some(false)` = huỷ.
+fn confirm_trash(ui: &mut egui::Ui, count: usize, dark: bool, col: &tokens::Colors, cfg: &Config) -> Option<bool> {
+    let glass = cfg.style == crate::config::Style::Glass;
+    let slot = ui.painter().add(egui::Shape::Noop);
+    let fill = if dark { Color32::from_rgba_unmultiplied(32, 32, 32, 245) } else { Color32::from_rgba_unmultiplied(243, 243, 243, 248) };
+    let mut frame = egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, col.stroke_hairline))
+        .corner_radius(CornerRadius::same(8))
+        .shadow(tokens::shadow_flyout(dark))
+        .inner_margin(egui::Margin::same(24));
+    if glass {
+        frame = frame.fill(Color32::TRANSPARENT).stroke(Stroke::NONE).shadow(egui::Shadow::NONE);
+    }
+    let mut answer = None;
+    let fr = frame.show(ui, |ui| {
+        ui.set_width(380.0);
+        ui.label(egui::RichText::new(t!("dock.empty_trash_title")).font(FontId::new(tokens::TEXT_SUBTITLE, w11ui::style::bold())).color(col.text_primary));
+        ui.add_space(12.0);
+        ui.label(egui::RichText::new(t!("dock.empty_trash_body", n = count)).color(col.text_primary));
+        ui.add_space(24.0);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let cancel = ui.add(w11ui::button::standard(t!("dock.cancel")).dialog());
+            if cancel.clicked() {
+                answer = Some(false);
+            }
+            ui.add_space(8.0);
+            if ui.add(w11ui::button::danger(t!("dock.empty_trash_yes")).dialog()).clicked() {
+                answer = Some(true);
+            }
+            // nút Huỷ được chọn sẵn: Enter / Space không lỡ tay xoá
+            if ui.ctx().memory(|m| m.focused().is_none()) {
+                cancel.request_focus();
+            }
+        });
+    });
+    if glass {
+        popup_glass(ui.painter(), slot, fr.response.rect, 8.0, dark, cfg);
+    }
+    answer
 }
 
 /// Menu của dock (chuột phải lên chỗ trống). Trả (đã chọn một mục, mở bảng cài đặt).

@@ -21,8 +21,11 @@ dock:
   trash_items: "%{n} mục"
   trash_empty: Trống
   open_trash: Mở thùng rác
-  empty_trash: Dọn sạch thùng rác
-  empty_trash_confirm: "Bấm lần nữa để xoá hẳn %{n} mục"
+  empty_trash: Dọn sạch thùng rác…
+  empty_trash_title: Dọn sạch thùng rác?
+  empty_trash_body: "%{n} mục sẽ bị xoá vĩnh viễn. Không thể hoàn tác."
+  empty_trash_yes: Dọn sạch
+  cancel: Huỷ
 start:
   pinned: Đã ghim
   pinned_empty: Bấm chuột phải vào một app trong Mọi ứng dụng để ghim vào đây

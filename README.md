@@ -28,8 +28,8 @@ GNOME (Mutter) has no layer-shell, so wdock does not run there.
 - Right click on an icon: its windows, New window, Pin / Unpin, Close, Dock settings. Right click on
   the bar or the Start button: Dock settings, edit config, quit.
 - Trash at the end of the dock, after its own divider (empty / full icon, item count in the
-  tooltip): click opens it in the file manager; right click → Open Trash, Empty Trash (asks again
-  in the menu before deleting for good). Hidden with Settings → Behavior → Show Trash.
+  tooltip): click opens it in the file manager; right click → Open Trash, Empty Trash… (a dialog
+  asks first, Cancel is the default button). Hidden with Settings → Behavior → Show Trash.
 - Drag a pinned icon to reorder it. Minimizing flies to the icon.
 - Glass bar with background blur (`ext-background-effect`), light / dark theme and accent colour
   from `kdeglobals`, fractional scaling.

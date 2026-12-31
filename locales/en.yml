@@ -21,8 +21,11 @@ dock:
   trash_items: "%{n} items"
   trash_empty: Empty
   open_trash: Open Trash
-  empty_trash: Empty Trash
-  empty_trash_confirm: "Click again to delete %{n} items forever"
+  empty_trash: Empty Trash…
+  empty_trash_title: Empty Trash?
+  empty_trash_body: "%{n} items will be deleted permanently. This can't be undone."
+  empty_trash_yes: Empty Trash
+  cancel: Cancel
 start:
   pinned: Pinned
   pinned_empty: Right-click an app in All apps to pin it here
