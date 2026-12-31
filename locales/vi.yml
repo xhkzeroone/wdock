@@ -17,6 +17,12 @@ dock:
   large: Lớn
   edit_config: Sửa file cấu hình
   quit: Thoát dock
+  trash: Thùng rác
+  trash_items: "%{n} mục"
+  trash_empty: Trống
+  open_trash: Mở thùng rác
+  empty_trash: Dọn sạch thùng rác
+  empty_trash_confirm: "Bấm lần nữa để xoá hẳn %{n} mục"
 start:
   pinned: Đã ghim
   pinned_empty: Bấm chuột phải vào một app trong Mọi ứng dụng để ghim vào đây
@@ -60,6 +66,8 @@ set:
   autohide_desc: Trượt xuống khi không dùng; chạm cạnh dưới để hiện lại
   reserve_desc: Cửa sổ phóng to dừng phía trên dock
   running_desc: App đang mở nhưng chưa ghim
+  show_trash: Hiện thùng rác
+  trash_desc: Ở cuối dock; chuột phải để dọn sạch
   screen: Hiện trên
   screen_auto: Tự động
   screen_all: Mọi màn hình

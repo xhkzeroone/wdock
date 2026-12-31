@@ -85,6 +85,8 @@ pub enum Action {
     Config,
     EditConfig,
     Power(Power),
+    /// Xoá hẳn mọi thứ trong thùng rác.
+    EmptyTrash,
     Quit,
 }
 
@@ -131,6 +133,8 @@ pub struct Dock {
     preview: Option<(String, Instant)>,
     /// Vừa bấm vào ô này: không hiện khung xem trước cho nó tới khi con trỏ rời ô.
     no_preview: Option<String>,
+    /// Số mục trong thùng rác (`main` đặt trước mỗi khung hình), cho tooltip và menu của ô thùng rác.
+    pub trash: usize,
 }
 
 /// Độ cứng và giảm chấn của lò xo phóng to (hơi dưới mức tắt dao động: nảy rất nhẹ).
@@ -255,7 +259,7 @@ impl Metrics {
 
 impl Dock {
     pub fn new() -> Dock {
-        Dock { menu: None, menu_opened: None, launching: HashMap::new(), left_at: None, drag: None, start: Start::new(), springs: vec![], last_px: 0.0, preview: None, no_preview: None }
+        Dock { menu: None, menu_opened: None, launching: HashMap::new(), left_at: None, drag: None, start: Start::new(), springs: vec![], last_px: 0.0, preview: None, no_preview: None, trash: 0 }
     }
 
     pub fn open_settings(&mut self) {
@@ -332,16 +336,28 @@ impl Dock {
         // ---- bố cục: ô 0 là nút Start, rồi các app; cỡ từng ô theo khoảng cách tới con trỏ
         let n = items.len() + 1;
         let n_pinned = items.iter().filter(|i| i.pinned).count();
-        let sep = n_pinned > 0 && n_pinned < items.len();
+        // thùng rác (nếu có) là ô cuối, sau một vạch ngăn riêng như macOS
+        let has_trash = items.last().is_some_and(|i| i.key == crate::trash::KEY);
+        let n_main = items.len() - has_trash as usize;
+        let sep = n_pinned > 0 && n_pinned < n_main;
         let sep_w = if sep { 13.0 } else { 0.0 };
+        let sep_t = has_trash && n_main > 0;
+        let sep_t_w = if sep_t { 13.0 } else { 0.0 };
         // vạch ngăn sau nút Start (tuỳ chọn)
         let sep0 = cfg.start_divider && !items.is_empty();
         let sep0_w = if sep0 { 13.0 } else { 0.0 };
-        let base_w = n as f32 * m.cell + (n - 1) as f32 * m.gap + sep_w + sep0_w;
+        let base_w = n as f32 * m.cell + (n - 1) as f32 * m.gap + sep_w + sep0_w + sep_t_w;
         let base_left = screen.center().x - base_w / 2.0;
         // ô thứ c (0 = Start) có tách vạch ngăn trước nó không
         let after_sep = |c: usize| sep && c > n_pinned;
-        let base_x = |c: usize| base_left + c as f32 * (m.cell + m.gap) + if after_sep(c) { sep_w } else { 0.0 } + if sep0 && c >= 1 { sep0_w } else { 0.0 } + m.cell / 2.0;
+        let base_x = |c: usize| {
+            base_left
+                + c as f32 * (m.cell + m.gap)
+                + if after_sep(c) { sep_w } else { 0.0 }
+                + if sep0 && c >= 1 { sep0_w } else { 0.0 }
+                + if sep_t && c == n - 1 { sep_t_w } else { 0.0 }
+                + m.cell / 2.0
+        };
         let magnify_on = cfg.hover.grows() && cfg.magnify > 1.01 && self.menu.is_none() && !self.start.open && self.drag.is_none();
         let near = pointer.filter(|p| magnify_on && p.y >= bar_bottom - m.bar_h - m.icon * (cfg.magnify - 1.0) && hide < 0.01);
         // vị trí gốc của các ô (chưa phóng to); phóng to thì các ô dạt ra hai bên (dưới đây)
@@ -353,6 +369,9 @@ impl Dock {
             }
             if sep && c == n_pinned + 1 {
                 x += sep_w;
+            }
+            if sep_t && c == n - 1 {
+                x += sep_t_w;
             }
             all_cells.push(Rect::from_min_size(pos2(x, bar_bottom - m.pad - m.cell + shift), vec2(m.cell, m.cell)));
             x += m.cell + m.gap;
@@ -452,6 +471,9 @@ impl Dock {
             }
             if sep {
                 divider(cells[n_pinned].left() - m.gap / 2.0 - sep_w / 2.0);
+            }
+            if sep_t {
+                divider(cells[n_main].left() - m.gap / 2.0 - sep_t_w / 2.0);
             }
         }
 
@@ -637,6 +659,10 @@ impl Dock {
                 // vừa bấm: không preview, cũng không tooltip
             } else if now - since >= wait {
                 let text = match it.windows.as_slice() {
+                    _ if it.key == crate::trash::KEY => {
+                        let state = if self.trash > 0 { t!("dock.trash_items", n = self.trash) } else { t!("dock.trash_empty") };
+                        format!("{}\n{state}", it.name)
+                    }
                     [w] if !w.title.is_empty() && w.title != it.name => format!("{}\n{}", it.name, w.title),
                     _ => it.name.clone(),
                 };
@@ -767,6 +793,7 @@ impl Dock {
                 .constrain_to(screen.shrink(4.0))
                 .show(ctx, |ui| {
                     ctxmenu::panel(ui, |ui| match idx {
+                        Some(i) if items[i].key == crate::trash::KEY => trash_menu(ui, self.trash, &mut out.actions),
                         Some(i) => item_menu(ui, &items[i], &mut out.actions),
                         None => dock_menu(ui, &mut out.actions),
                     })
@@ -801,6 +828,7 @@ impl Dock {
             }
             if self.menu.is_none() {
                 ctx.data_mut(|d| d.remove::<Instant>(Id::unique("menu_away")));
+                ctx.data_mut(|d| d.remove::<bool>(Id::unique("trash_armed")));
                 ctx.request_repaint();
             }
         }
@@ -1141,6 +1169,33 @@ fn item_menu(ui: &mut egui::Ui, it: &Item, acts: &mut Vec<Action>) -> (bool, boo
         return (true, true);
     }
     (done, false)
+}
+
+/// Menu của ô thùng rác. Dọn sạch xoá hẳn, không lấy lại được: lần bấm đầu chỉ đổi dòng thành lời
+/// hỏi lại (menu vẫn mở), bấm lần nữa mới xoá. Trả (đã chọn một mục, mở bảng cài đặt).
+fn trash_menu(ui: &mut egui::Ui, count: usize, acts: &mut Vec<Action>) -> (bool, bool) {
+    let armed_id = Id::unique("trash_armed");
+    if ctxmenu::item(ui, Some(Icon::Open), &t!("dock.open_trash"), "", true).clicked() {
+        acts.push(Action::Click(crate::trash::KEY.into()));
+        ui.ctx().data_mut(|d| d.remove::<bool>(armed_id));
+        return (true, false);
+    }
+    let armed = count > 0 && ui.ctx().data(|d| d.get_temp::<bool>(armed_id)).unwrap_or(false);
+    let text = if armed { t!("dock.empty_trash_confirm", n = count) } else { t!("dock.empty_trash") };
+    if ctxmenu::item(ui, Some(Icon::Trash), &text, "", count > 0).clicked() {
+        if armed {
+            acts.push(Action::EmptyTrash);
+            ui.ctx().data_mut(|d| d.remove::<bool>(armed_id));
+            return (true, false);
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(armed_id, true));
+    }
+    ctxmenu::separator(ui);
+    if ctxmenu::item(ui, Some(Icon::Settings), &t!("dock.settings"), "", true).clicked() {
+        ui.ctx().data_mut(|d| d.remove::<bool>(armed_id));
+        return (true, true);
+    }
+    (false, false)
 }
 
 /// Menu của dock (chuột phải lên chỗ trống). Trả (đã chọn một mục, mở bảng cài đặt).

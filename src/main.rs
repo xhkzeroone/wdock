@@ -21,6 +21,7 @@ mod preview;
 mod recent;
 mod settings;
 mod start;
+mod trash;
 mod windows;
 
 use std::collections::HashMap;
@@ -182,6 +183,8 @@ pub struct State {
     apps: Apps,
     /// Dấu thời gian các thư mục `applications`: đổi (cài / gỡ app) thì đọc lại danh sách app.
     apps_stamp: Vec<Option<SystemTime>>,
+    /// Số mục trong thùng rác (đọc lại mỗi giây).
+    trash: usize,
     app_of: HashMap<String, Option<String>>,
     dock: Dock,
     exit: bool,
@@ -273,6 +276,10 @@ impl State {
             }
         }
         self.fill_actions(&mut items);
+        if self.cfg.show_trash {
+            let icon = if self.trash > 0 { "user-trash-full" } else { "user-trash" };
+            items.push(Item { key: trash::KEY.into(), app: None, name: t!("dock.trash").into(), icon: Some(icon.into()), pinned: false, actions: vec![], windows: vec![] });
+        }
         items
     }
 
@@ -323,6 +330,10 @@ impl State {
 
     /// Bấm chuột trái vào một ô.
     fn click(&mut self, key: &str, qh: &QueueHandle<State>) {
+        if key == trash::KEY {
+            trash::open();
+            return;
+        }
         let items = self.items();
         let Some(it) = items.iter().find(|i| i.key == key) else { return };
         match it.windows.as_slice() {
@@ -416,6 +427,10 @@ impl State {
                 }
             }
             Action::Power(p) => start::power(p),
+            Action::EmptyTrash => {
+                trash::empty();
+                self.trash = 0;
+            }
             Action::Quit => self.exit = true,
         }
         self.dirty = true;
@@ -455,6 +470,11 @@ impl State {
 
     /// File cấu hình bị sửa tay: đọc lại. App được cài / gỡ: đọc lại danh sách app.
     fn check_config(&mut self) {
+        let n = trash::count();
+        if n != self.trash {
+            self.trash = n;
+            self.dirty = true;
+        }
         let stamp = apps::dirs_stamp();
         if stamp != self.apps_stamp {
             self.apps_stamp = stamp;
@@ -636,6 +656,7 @@ impl State {
         let entries = if self.dock.start.open { self.apps.entries(&self.cfg.pinned, self.cfg.start_pins()) } else { vec![] };
         let mut cfg = self.cfg.clone();
         let mut frame = None;
+        self.dock.trash = self.trash;
         let dock = &mut self.dock;
         let thumbs = &self.thumbs;
         let out = self.egui.run_ui(raw, |ui| {
@@ -942,6 +963,7 @@ fn main() {
         cfg,
         apps,
         apps_stamp: apps::dirs_stamp(),
+        trash: trash::count(),
         app_of: HashMap::new(),
         dock: Dock::new(),
         exit: false,

@@ -28,6 +28,8 @@ pub struct Config {
     pub autohide: bool,
     /// Hiện cả các app đang chạy mà không được ghim.
     pub show_running: bool,
+    /// Thùng rác ở cuối dock (sau một vạch ngăn, như macOS).
+    pub show_trash: bool,
     /// `None` = theo KDE (kdeglobals) nếu đọc được, không thì tối.
     pub dark: Option<bool>,
     /// Bán kính bo góc của thanh (điểm).
@@ -94,6 +96,7 @@ impl Default for Config {
             reserve_space: true,
             autohide: false,
             show_running: true,
+            show_trash: true,
             dark: None,
             radius: 20.0,
             opacity: 0.6,

@@ -287,6 +287,9 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                 c.row(ui, &t!("dock.show_running"), Some(&t!("set.running_desc")), |ui| {
                     toggle(ui, &mut cfg.show_running);
                 });
+                c.row(ui, &t!("set.show_trash"), Some(&t!("set.trash_desc")), |ui| {
+                    toggle(ui, &mut cfg.show_trash);
+                });
                 c.row(ui, &t!("dock.autohide"), Some(&t!("set.autohide_desc")), |ui| {
                     toggle(ui, &mut cfg.autohide);
                 });

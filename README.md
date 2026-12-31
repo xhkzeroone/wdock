@@ -27,6 +27,9 @@ GNOME (Mutter) has no layer-shell, so wdock does not run there.
   with a close button on each; clicking an icon hides the preview until the pointer leaves it.
 - Right click on an icon: its windows, New window, Pin / Unpin, Close, Dock settings. Right click on
   the bar or the Start button: Dock settings, edit config, quit.
+- Trash at the end of the dock, after its own divider (empty / full icon, item count in the
+  tooltip): click opens it in the file manager; right click → Open Trash, Empty Trash (asks again
+  in the menu before deleting for good). Hidden with Settings → Behavior → Show Trash.
 - Drag a pinned icon to reorder it. Minimizing flies to the icon.
 - Glass bar with background blur (`ext-background-effect`), light / dark theme and accent colour
   from `kdeglobals`, fractional scaling.
@@ -57,7 +60,7 @@ Right click the bar → **Dock settings**. Changes apply live and are saved when
 | Look | icon size, corner radius, background opacity, blur, divider after Start, theme |
 | Hover | effect (grow / highlight / both / none), magnification, window previews |
 | Start menu | show Recommended (off: the pinned apps take the whole first page) |
-| Behavior | screen, show running apps, auto-hide, reserve space, gap between maximized windows and the dock, distance from the screen edge |
+| Behavior | screen, show running apps, show Trash, auto-hide, reserve space, gap between maximized windows and the dock, distance from the screen edge |
 
 **Restore defaults** resets everything except the pinned apps and the chosen screen.
 
@@ -101,6 +104,7 @@ edits by hand are picked up within a second):
   "window_gap": 1.0,
   "autohide": false,
   "show_running": true,
+  "show_trash": true,
   "dark": null,
   "output": ""
 }

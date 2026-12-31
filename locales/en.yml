@@ -17,6 +17,12 @@ dock:
   large: Large
   edit_config: Edit config file
   quit: Quit dock
+  trash: Trash
+  trash_items: "%{n} items"
+  trash_empty: Empty
+  open_trash: Open Trash
+  empty_trash: Empty Trash
+  empty_trash_confirm: "Click again to delete %{n} items forever"
 start:
   pinned: Pinned
   pinned_empty: Right-click an app in All apps to pin it here
@@ -60,6 +66,8 @@ set:
   autohide_desc: Slide away; touch the bottom edge to bring it back
   reserve_desc: Maximized windows stop above the dock
   running_desc: Apps that are open but not pinned
+  show_trash: Show Trash
+  trash_desc: At the end of the dock; right click to empty it
   screen: Show on
   screen_auto: Automatic
   screen_all: All screens
