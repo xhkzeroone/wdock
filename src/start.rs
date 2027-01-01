@@ -506,10 +506,12 @@ impl Start {
             return Rect::NOTHING;
         }
         let acts_before = acts.len();
+        // đã đang đóng từ trước khung này: không làm gì theo cú bấm nữa (cú bấm mở app vừa làm
+        // nó đóng thì vẫn phải mở app)
+        let was_closing = self.closing.is_some();
         if cfg.start_style == StartStyle::Metro {
             let r = self.screen_ui(ctx, free, apps, cfg, acts);
-            if self.closing.is_some() {
-                // đang đóng: không làm gì theo cú bấm nữa
+            if was_closing {
                 acts.truncate(acts_before);
             }
             return r;
@@ -638,7 +640,7 @@ impl Start {
         if let Some(p) = go {
             self.go(p);
         }
-        if self.closing.is_some() {
+        if was_closing {
             acts.truncate(acts_before);
         } else if close {
             self.close(cfg);
