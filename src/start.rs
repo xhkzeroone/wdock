@@ -94,6 +94,9 @@ pub struct Start {
     launch: Option<metro::LaunchFx>,
     /// Đang đóng (lúc bắt đầu, hệ số hoạt ảnh của KDE): trượt xuống và mờ đi rồi mới tắt.
     closing: Option<(Instant, f32)>,
+    /// Start screen: lúc các tile bắt đầu lật vào (Turnstile): lúc mở, hay lúc mở lại giữa chừng
+    /// khi chúng đang lật ra.
+    turn_in_at: Option<Instant>,
 }
 
 #[path = "metro.rs"]
@@ -237,6 +240,7 @@ impl Start {
             apps_jump: None,
             launch: None,
             closing: None,
+            turn_in_at: None,
         }
     }
 
@@ -245,31 +249,34 @@ impl Start {
         if self.open && self.closing.take().is_some() {
             return;
         }
-        if self.open && self.launch.is_none() {
+        // đang lật ra (đóng, hay mở app): lật vào lại ngay, nền không tắt đi rồi hiện lại
+        if self.open && self.launch.take().is_some() {
+            self.turn_in_at = Some(Instant::now());
+            return;
+        }
+        if self.open {
             return self.close(cfg);
         }
-        self.open = !self.open;
-        self.launch = None;
-        if self.open {
-            self.query.clear();
-            // WDOCK_QUERY: điền sẵn ô tìm kiếm (để thử hiển thị chữ)
-            if let Ok(q) = std::env::var("WDOCK_QUERY") {
-                self.query = q;
-            }
-            self.opened_at = Some(Instant::now());
-            self.power_menu = false;
-            self.jump = None;
-            // WDOCK_PAGE=all: mở thẳng trang Mọi ứng dụng; =letters: trang đó đã thu nhỏ (để thử)
-            let test_page = std::env::var("WDOCK_PAGE").unwrap_or_default();
-            self.page = if test_page == "all" || test_page == "letters" { Page::All } else { Page::Home };
-            self.page_at = None;
-            self.recent = crate::recent::load(REC_ROWS * 2);
-            self.drag = None;
-            self.rename = None;
-            self.apps_scroll = 0.0;
-            self.zoom = test_page == "letters";
-            self.apps_jump = None;
+        self.open = true;
+        self.query.clear();
+        // WDOCK_QUERY: điền sẵn ô tìm kiếm (để thử hiển thị chữ)
+        if let Ok(q) = std::env::var("WDOCK_QUERY") {
+            self.query = q;
         }
+        self.opened_at = Some(Instant::now());
+        self.turn_in_at = self.opened_at;
+        self.power_menu = false;
+        self.jump = None;
+        // WDOCK_PAGE=all: mở thẳng trang Mọi ứng dụng; =letters: trang đó đã thu nhỏ (để thử)
+        let test_page = std::env::var("WDOCK_PAGE").unwrap_or_default();
+        self.page = if test_page == "all" || test_page == "letters" { Page::All } else { Page::Home };
+        self.page_at = None;
+        self.recent = crate::recent::load(REC_ROWS * 2);
+        self.drag = None;
+        self.rename = None;
+        self.apps_scroll = 0.0;
+        self.zoom = test_page == "letters";
+        self.apps_jump = None;
     }
 
     /// Ảnh nền của Start screen theo cấu hình (`None`: nền màu). Tìm lại mỗi lần mở: hình nền

@@ -722,7 +722,7 @@ impl Start {
         if factor <= 0.0 {
             return None;
         }
-        let t = self.opened_at?.elapsed().as_secs_f32() / factor;
+        let t = self.turn_in_at?.elapsed().as_secs_f32() / factor;
         if t >= TS_IN_SPAN + TS_IN_DUR {
             return None;
         }
