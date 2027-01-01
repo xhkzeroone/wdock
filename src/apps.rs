@@ -52,16 +52,20 @@ fn track_seen(ids: &[&str], now: u64) -> HashMap<String, u64> {
         }
     }
     if changed {
-        if let Some(d) = p.parent() {
-            let _ = fs::create_dir_all(d);
-        }
-        let tmp = p.with_extension("json.tmp");
-        if let Ok(t) = serde_json::to_string(&seen) {
-            let _ = fs::write(&tmp, t).and_then(|_| fs::rename(&tmp, &p));
-        }
+        save_seen(&p, &seen);
     }
     seen.retain(|_, t| *t > 0);
     seen
+}
+
+fn save_seen(p: &std::path::Path, seen: &HashMap<String, u64>) {
+    if let Some(d) = p.parent() {
+        let _ = fs::create_dir_all(d);
+    }
+    let tmp = p.with_extension("json.tmp");
+    if let Ok(t) = serde_json::to_string(seen) {
+        let _ = fs::write(&tmp, t).and_then(|_| fs::rename(&tmp, p));
+    }
 }
 
 /// Dấu thời gian của các thư mục `applications` (đổi khi cài / gỡ app): khác thì đọc lại danh sách app.
@@ -131,6 +135,18 @@ pub(crate) fn exec_basename(exec: &str) -> Option<String> {
 }
 
 impl Apps {
+    /// Đã mở app từ menu Start hay dock: nó thôi là app mới cài (ra khỏi Recently installed và
+    /// Đề xuất), ghi lại để lần chạy sau cũng vậy.
+    pub fn mark_opened(&mut self, id: &str) {
+        if self.added.remove(id).is_none() {
+            return;
+        }
+        let p = seen_path();
+        let mut seen: HashMap<String, u64> = fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        seen.insert(id.to_string(), 0);
+        save_seen(&p, &seen);
+    }
+
     pub fn load() -> Apps {
         let db = AppDb::load();
         let mut by_id = HashMap::new();

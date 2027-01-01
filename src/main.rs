@@ -298,6 +298,7 @@ impl State {
         if self.apps.get(id).is_none() {
             return;
         }
+        self.apps.mark_opened(id);
         self.dock.launched(id);
         match (&self.activation, &self.seat, self.last_serial) {
             (Some(act), Some(seat), Some(serial)) => act.request_token(
@@ -373,7 +374,10 @@ impl State {
             .min_by_key(|w| self.windows.recency(w.key))
             .map(|w| w.key);
         match recent {
-            Some(w) => self.windows.activate(w, self.seat.as_ref()),
+            Some(w) => {
+                self.apps.mark_opened(id);
+                self.windows.activate(w, self.seat.as_ref());
+            }
             None => self.launch(id, qh),
         }
     }
@@ -386,6 +390,10 @@ impl State {
         }
         let items = self.items();
         let Some(it) = items.iter().find(|i| i.key == key) else { return };
+        // bấm vào ô của app (chạy hay đưa cửa sổ lên): nó thôi là app mới cài
+        if let Some(a) = &it.app {
+            self.apps.mark_opened(a);
+        }
         match it.windows.as_slice() {
             [] => {
                 if let Some(a) = &it.app {
