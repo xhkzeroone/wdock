@@ -12,6 +12,11 @@ thread_local! {
     static PICK: std::cell::RefCell<Option<w11ui::filechooser::Pending>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Đang mở hộp thoại chọn ảnh của portal (cửa sổ riêng; hộp thoại dự phòng vẽ ngay trong dock).
+pub fn picking() -> bool {
+    PICK.with(|p| p.borrow().as_ref().is_some_and(|f| !f.is_fallback()))
+}
+
 /// Mở hộp thoại chọn ảnh nền (qua portal; không có thì hộp thoại trong dock).
 fn pick_picture(ctx: &egui::Context, cur: &str) {
     use w11ui::filechooser::FileChooser;
@@ -200,11 +205,11 @@ fn screen_label(name: &str, desc: &str) -> String {
     if model.is_empty() || model == name { name.to_string() } else { format!("{model} · {name}") }
 }
 
-/// Vẽ bảng; trả `true` khi bấm nút đóng.
-pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
+/// Ảnh đã chọn trong hộp thoại (nếu vừa xong): đặt làm nền của Start screen.
+pub fn poll_pick(ctx: &egui::Context, cfg: &mut Config) {
     PICK.with(|p| {
         let mut p = p.borrow_mut();
-        if let Some(out) = p.as_mut().and_then(|f| f.poll(ui.ctx())) {
+        if let Some(out) = p.as_mut().and_then(|f| f.poll(ctx)) {
             *p = None;
             if let w11ui::filechooser::Outcome::Accepted(sel) = out {
                 if let Some(f) = sel.paths.first() {
@@ -214,6 +219,11 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
             }
         }
     });
+}
+
+/// Vẽ bảng; trả `true` khi bấm nút đóng.
+pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
+    poll_pick(ui.ctx(), cfg);
     let dark = ui.visuals().dark_mode;
     let col = tokens::colors(ui.visuals());
     let fill = if dark { Color32::from_rgba_unmultiplied(32, 32, 32, 238) } else { Color32::from_rgba_unmultiplied(243, 243, 243, 242) };

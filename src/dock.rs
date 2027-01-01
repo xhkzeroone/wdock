@@ -793,7 +793,12 @@ impl Dock {
             Some(Menu::Settings) | Some(Menu::ConfirmTrash) => None,
             None => None,
         };
-        if matches!(self.menu, Some(Menu::Settings)) {
+        if matches!(self.menu, Some(Menu::Settings)) && crate::settings::picking() {
+            // hộp thoại chọn ảnh là cửa sổ thường, nằm dưới dock: ẩn bảng (và chỉ nhận chuột ở
+            // thanh) cho tới khi chọn xong, rồi bảng hiện lại với ảnh đã chọn
+            out.input = bar;
+            crate::settings::poll_pick(ctx, cfg);
+        } else if matches!(self.menu, Some(Menu::Settings)) {
             let before = cfg.clone();
             let r = egui::Area::new(Id::unique("settings"))
                 .order(egui::Order::Foreground)
