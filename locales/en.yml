@@ -32,6 +32,7 @@ start:
   recommended: Recommended
   recommended_empty: Files you open and apps you install show up here
   all_apps: All apps
+  apps: Apps
   back: Back
   new_apps: Recently installed
   new_app: Recently installed
@@ -104,6 +105,15 @@ set:
   start_style_desc: A menu above the Start button, or a full-screen Start screen with tiles
   start_win11: Menu
   start_metro: Full screen
+  start_bg: Background
+  start_bg_desc: Behind the Start screen
+  bg_color: Color
+  bg_wallpaper: Wallpaper
+  bg_picture: Picture
+  bg_browse: Browse…
+  bg_choose: Choose a background picture
+  bg_images: Images
+  bg_none: No picture chosen
   recommended: Show Recommended
   recommended_desc: Newly installed apps and recently opened files below the pinned apps
   genie: Genie minimize (macOS)

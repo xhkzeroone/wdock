@@ -5,7 +5,25 @@
 use egui::{pos2, vec2, Color32, CornerRadius, FontId, Response, RichText, Sense, Stroke, StrokeKind, Ui};
 use w11ui::{icons, tokens};
 
-use crate::config::{Config, Hover, StartStyle, Style};
+use crate::config::{Config, Hover, StartBg, StartStyle, Style};
+
+thread_local! {
+    /// Hộp thoại chọn ảnh nền của Start screen đang mở.
+    static PICK: std::cell::RefCell<Option<w11ui::filechooser::Pending>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Mở hộp thoại chọn ảnh nền (qua portal; không có thì hộp thoại trong dock).
+fn pick_picture(ctx: &egui::Context, cur: &str) {
+    use w11ui::filechooser::FileChooser;
+    use w11ui::filedialog::Filter;
+    let dir = std::path::Path::new(cur).parent().filter(|d| d.is_dir()).map(|d| d.to_path_buf()).or_else(|| w11ui::xdg::user_dir("PICTURES")).unwrap_or_else(w11ui::xdg::home_dir);
+    let fc = FileChooser::open()
+        .title(t!("set.bg_choose"))
+        .filters(vec![Filter::globs(t!("set.bg_images"), &["*.jpg", "*.jpeg", "*.png", "*.webp", "*.avif", "*.bmp", "*.svg"])])
+        .directory(dir)
+        .spawn(ctx, None);
+    PICK.with(|p| *p.borrow_mut() = Some(fc));
+}
 
 const W: f32 = 404.0;
 const ROW_H: f32 = 46.0;
@@ -184,6 +202,18 @@ fn screen_label(name: &str, desc: &str) -> String {
 
 /// Vẽ bảng; trả `true` khi bấm nút đóng.
 pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
+    PICK.with(|p| {
+        let mut p = p.borrow_mut();
+        if let Some(out) = p.as_mut().and_then(|f| f.poll(ui.ctx())) {
+            *p = None;
+            if let w11ui::filechooser::Outcome::Accepted(sel) = out {
+                if let Some(f) = sel.paths.first() {
+                    cfg.start_picture = f.to_string_lossy().into_owned();
+                    cfg.start_background = StartBg::Picture;
+                }
+            }
+        }
+    });
     let dark = ui.visuals().dark_mode;
     let col = tokens::colors(ui.visuals());
     let fill = if dark { Color32::from_rgba_unmultiplied(32, 32, 32, 238) } else { Color32::from_rgba_unmultiplied(243, 243, 243, 242) };
@@ -265,6 +295,19 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                 c.row(ui, &t!("set.start_style"), Some(&t!("set.start_style_desc")), |ui| {
                     segmented(ui, &mut cfg.start_style, &[(StartStyle::Win11, t!("set.start_win11")), (StartStyle::Metro, t!("set.start_metro"))]);
                 });
+                if cfg.start_style == StartStyle::Metro {
+                    c.row(ui, &t!("set.start_bg"), Some(&t!("set.start_bg_desc")), |ui| {
+                        segmented(ui, &mut cfg.start_background, &[(StartBg::Color, t!("set.bg_color")), (StartBg::Wallpaper, t!("set.bg_wallpaper")), (StartBg::Picture, t!("set.bg_picture"))]);
+                    });
+                    if cfg.start_background == StartBg::Picture {
+                        let name = std::path::Path::new(&cfg.start_picture).file_name().map_or_else(|| t!("set.bg_none").to_string(), |n| n.to_string_lossy().into_owned());
+                        c.row(ui, &name, None, |ui| {
+                            if ui.add(w11ui::button::standard(t!("set.bg_browse"))).clicked() {
+                                pick_picture(ui.ctx(), &cfg.start_picture);
+                            }
+                        });
+                    }
+                }
                 c.row(ui, &t!("set.recommended"), Some(&t!("set.recommended_desc")), |ui| {
                     toggle(ui, &mut cfg.recommended);
                 });

@@ -77,6 +77,14 @@ pub struct Start {
     pub live: HashMap<String, w11ui::tile::Tile>,
     /// Start screen: frame đang hiện của từng tile (chỉ số, lúc lên, đã lật lần nào chưa).
     flips: HashMap<String, (usize, f64, bool)>,
+    /// Start screen: ảnh nền đã tìm cho lần mở này (lúc mở, kiểu nền, ảnh tự chọn → ảnh).
+    bg: Option<((Option<Instant>, crate::config::StartBg, String), Option<std::path::PathBuf>)>,
+    /// Start screen, trang Ứng dụng: vị trí cuộn ngang.
+    apps_scroll: f32,
+    /// Start screen, trang Ứng dụng: đang thu nhỏ thành lưới chữ cái (bấm một chữ đầu nhóm).
+    zoom: bool,
+    /// Start screen, trang Ứng dụng: nhóm cần cuộn tới (chọn trong lưới chữ cái).
+    apps_jump: Option<char>,
 }
 
 #[path = "metro.rs"]
@@ -184,6 +192,8 @@ struct Look<'a> {
     now: u64,
     /// Số cột của lưới app.
     cols: usize,
+    /// Start screen đang nằm trên ảnh nền: tile có thêm lớp nền để chữ trên tile đọc được.
+    picture: bool,
 }
 
 impl Look<'_> {
@@ -209,6 +219,10 @@ impl Start {
             rename: None,
             live: HashMap::new(),
             flips: HashMap::new(),
+            bg: None,
+            apps_scroll: 0.0,
+            zoom: false,
+            apps_jump: None,
         }
     }
 
@@ -223,13 +237,39 @@ impl Start {
             self.opened_at = Some(Instant::now());
             self.power_menu = false;
             self.jump = None;
-            // WDOCK_PAGE=all: mở thẳng trang Mọi ứng dụng (để thử)
-            self.page = if std::env::var("WDOCK_PAGE").is_ok_and(|p| p == "all") { Page::All } else { Page::Home };
+            // WDOCK_PAGE=all: mở thẳng trang Mọi ứng dụng; =letters: trang đó đã thu nhỏ (để thử)
+            let test_page = std::env::var("WDOCK_PAGE").unwrap_or_default();
+            self.page = if test_page == "all" || test_page == "letters" { Page::All } else { Page::Home };
             self.page_at = None;
             self.recent = crate::recent::load(REC_ROWS * 2);
             self.drag = None;
             self.rename = None;
+            self.apps_scroll = 0.0;
+            self.zoom = test_page == "letters";
+            self.apps_jump = None;
         }
+    }
+
+    /// Ảnh nền của Start screen theo cấu hình (`None`: nền màu). Tìm lại mỗi lần mở: hình nền
+    /// desktop có thể đã đổi (vd. WSlides).
+    pub fn background(&mut self, ctx: &egui::Context, cfg: &Config, dark: bool) -> Option<std::path::PathBuf> {
+        use crate::config::StartBg;
+        let key = (self.opened_at, cfg.start_background, cfg.start_picture.clone());
+        if self.bg.as_ref().is_none_or(|(k, _)| *k != key) {
+            let p = match cfg.start_background {
+                StartBg::Color => None,
+                StartBg::Wallpaper => crate::wallpaper::current(dark),
+                StartBg::Picture => crate::wallpaper::resolve(std::path::Path::new(&cfg.start_picture), dark),
+            };
+            // ảnh cũ không dùng nữa: bỏ khỏi bộ nhớ (ảnh nền cỡ màn hình, vài chục MB)
+            if let Some((_, Some(old))) = &self.bg {
+                if p.as_ref() != Some(old) {
+                    ctx.forget_image(&crate::wallpaper::uri(old));
+                }
+            }
+            self.bg = Some((key, p));
+        }
+        self.bg.as_ref().and_then(|(_, p)| p.clone())
     }
 
     /// Mới mở (bỏ qua cú bấm vừa mở menu khi xét "bấm ra ngoài").
@@ -393,7 +433,7 @@ impl Start {
         }
         let dark = ctx.global_style().visuals.dark_mode;
         let col = tokens::colors(&ctx.global_style().visuals);
-        let look = Look { ctx, col: &col, cfg, dark, tex_px: (40.0 * ctx.pixels_per_point()).ceil() as u32, now: crate::apps::now(), cols: COLS };
+        let look = Look { ctx, col: &col, cfg, dark, tex_px: (40.0 * ctx.pixels_per_point()).ceil() as u32, now: crate::apps::now(), cols: COLS, picture: false };
         let (q, list) = self.matches(apps);
         let pins: Vec<&AppEntry> = cfg.start_pins().iter().filter_map(|id| apps.iter().find(|a| &a.id == id)).collect();
         let fresh = Self::fresh(&look, apps);

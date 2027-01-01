@@ -63,8 +63,13 @@ Fluent tiles (rules: [`w11ui/docs/design/6-tiles.md`](w11ui/docs/design/6-tiles.
   Pin / Unpin from Start and dock.
 - Drag a tile onto another tile to put it there, into a group's column to add it at the end, or
   past the last group to start a new group. Click a group's name to rename it.
-- Typing searches right away; **All apps ↓** opens the A–Z list (Esc goes back). The dock stays
-  visible and usable below the Start screen.
+- Typing searches right away. **All apps ↓** slides up the **Apps** page as in Windows 8.1:
+  Recently installed, then #, A–Z, each group in columns of icon + name, scrolled sideways; click a
+  group's letter to zoom out to a letter grid and jump to another letter. **Start ↑** (or Esc)
+  goes back. The dock stays visible and usable below the Start screen.
+- **Background**: a color (default), the desktop wallpaper (Plasma or GNOME, read again each time
+  Start opens, so it follows WSlides), or a picture of your own (`start_background`,
+  `start_picture`).
 - The first time, the apps pinned to the Start menu become medium tiles in one group; after
   that the tiles are their own list (`tile_groups` in the config).
 - **Live tiles**: an app (or its `--tile` command) writes
@@ -84,7 +89,7 @@ Right click the bar → **Dock settings**. Changes apply live and are saved when
 |---|---|
 | Look | icon size, corner radius, background opacity, blur, divider after Start, theme |
 | Hover | effect (grow / highlight / both / none), magnification, window previews |
-| Start menu | show Recommended (off: the pinned apps take the whole first page) |
+| Start menu | style (menu / full screen), Start screen background (color / wallpaper / picture), show Recommended (off: the pinned apps take the whole first page) |
 | Behavior | screen, show running apps, show Trash, auto-hide, reserve space, gap between maximized windows and the dock, distance from the screen edge |
 
 **Restore defaults** resets everything except the pinned apps and the chosen screen.

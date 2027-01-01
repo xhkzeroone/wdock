@@ -23,6 +23,7 @@ mod recent;
 mod settings;
 mod start;
 mod trash;
+mod wallpaper;
 mod windows;
 
 use std::collections::HashMap;

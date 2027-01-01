@@ -19,6 +19,10 @@ pub struct Config {
     /// Tile của Start screen, theo nhóm. `None` = chưa sửa lần nào: một nhóm, các app ghim ở
     /// menu Start thành tile medium.
     pub tile_groups: Option<Vec<TileGroup>>,
+    /// Nền của Start screen: màu (lớp phủ trong mờ), hình nền desktop, hay một ảnh tự chọn.
+    pub start_background: StartBg,
+    /// Ảnh nền của Start screen khi `start_background` là `Picture` (đường dẫn tuyệt đối).
+    pub start_picture: String,
     /// Hiện mục Đề xuất (app mới cài, file mở gần đây) ở trang đầu của menu Start; tắt thì phần
     /// app ghim chiếm hết chỗ.
     pub recommended: bool,
@@ -83,6 +87,19 @@ pub enum StartStyle {
     Metro,
 }
 
+/// Nền của Start screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartBg {
+    /// Lớp phủ màu gần đặc (trong hơn khi bật làm mờ).
+    #[default]
+    Color,
+    /// Hình nền desktop đang dùng (Plasma, GNOME).
+    Wallpaper,
+    /// Ảnh trong `start_picture`.
+    Picture,
+}
+
 /// Một nhóm tile trên Start screen.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -143,6 +160,8 @@ impl Default for Config {
             start_pinned: None,
             start_style: StartStyle::Win11,
             tile_groups: None,
+            start_background: StartBg::Color,
+            start_picture: String::new(),
             recommended: true,
             icon_size: 40.0,
             magnify: 1.6,

@@ -32,6 +32,7 @@ start:
   recommended: Đề xuất
   recommended_empty: File bạn mở và app mới cài sẽ hiện ở đây
   all_apps: Mọi ứng dụng
+  apps: Ứng dụng
   back: Quay lại
   new_apps: Mới cài đặt
   new_app: Mới cài đặt
@@ -104,6 +105,15 @@ set:
   start_style_desc: Menu trên nút Start, hoặc Start screen toàn màn hình với các tile
   start_win11: Menu
   start_metro: Toàn màn hình
+  start_bg: Nền
+  start_bg_desc: Sau Start screen
+  bg_color: Màu
+  bg_wallpaper: Hình nền
+  bg_picture: Ảnh
+  bg_browse: Chọn…
+  bg_choose: Chọn ảnh nền
+  bg_images: Ảnh
+  bg_none: Chưa chọn ảnh
   recommended: Hiện mục Đề xuất
   recommended_desc: App mới cài và file mở gần đây, dưới các app đã ghim
   genie: Thu nhỏ kiểu Genie (macOS)

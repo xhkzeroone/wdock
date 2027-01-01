@@ -20,6 +20,13 @@ const GROUP_HEAD: f32 = 32.0;
 const EDGE: f32 = 56.0;
 /// Bề ngang tối đa của trang Mọi ứng dụng và kết quả tìm.
 const PANEL_W: f32 = 1040.0;
+/// Trang Ứng dụng: một mục (icon + tên), khe giữa hai cột, khoảng giữa hai nhóm chữ cái.
+const APP_W: f32 = 232.0;
+const APP_H: f32 = 52.0;
+const APP_COL_GAP: f32 = 8.0;
+const LETTER_GAP: f32 = 40.0;
+/// Lưới chữ cái khi thu nhỏ: cỡ một ô.
+const ZOOM_CELL: f32 = 88.0;
 /// Giây một frame live đứng yên, và giây trượt sang frame sau.
 const HOLD: f64 = 6.0;
 const SLIDE: f64 = 0.35;
@@ -290,6 +297,11 @@ fn paint_tile(p: &egui::Painter, look: &Look, r: Rect, a: &AppEntry, size: Size,
     let fill = col.fill_control.lerp_to_gamma(col.fill_control_hover, hov);
     let stroke = col.stroke_hairline.lerp_to_gamma(col.stroke_control_hover, hov);
     let radius = CornerRadius::same(tokens::RADIUS_LG as u8);
+    if look.picture {
+        // trên ảnh nền: lớp nền như nền phủ màu của Start screen, để tile không trong suốt
+        let base = if look.dark { Color32::from_rgba_unmultiplied(32, 32, 32, 170) } else { Color32::from_rgba_unmultiplied(243, 243, 243, 180) };
+        p.rect_filled(r, radius, base);
+    }
     p.rect_filled(r, radius, fill);
     if let Some(c) = live.and_then(Tile::accent_color) {
         p.rect_filled(r, radius, c.gamma_multiply(if look.dark { 0.20 } else { 0.14 }));
@@ -345,7 +357,7 @@ impl Start {
     pub(super) fn screen_ui(&mut self, ctx: &egui::Context, free: Rect, apps: &[AppEntry], cfg: &Config, acts: &mut Vec<Action>) -> Rect {
         let dark = ctx.global_style().visuals.dark_mode;
         let col = tokens::colors(&ctx.global_style().visuals);
-        let mut look = Look { ctx, col: &col, cfg, dark, tex_px: (40.0 * ctx.pixels_per_point()).ceil() as u32, now: crate::apps::now(), cols: COLS };
+        let mut look = Look { ctx, col: &col, cfg, dark, tex_px: (40.0 * ctx.pixels_per_point()).ceil() as u32, now: crate::apps::now(), cols: COLS, picture: self.bg.as_ref().is_some_and(|(_, p)| p.is_some()) };
         let (q, list) = self.matches(apps);
         let fresh = Self::fresh(&look, apps);
         let renaming = self.rename.is_some();
@@ -363,7 +375,9 @@ impl Start {
 
             // ---- đầu: "Start" bên trái; ô tìm, người dùng, nút nguồn bên phải
             let head_y = inner.top() + 48.0;
-            p.text(pos2(inner.left() + EDGE, head_y), Align2::LEFT_CENTER, t!("start.button"), FontId::proportional(tokens::TEXT_DISPLAY + 6.0), col.text_primary);
+            let apps_page = q.is_empty() && self.page == Page::All;
+            let title = if apps_page { t!("start.apps") } else { t!("start.button") };
+            p.text(pos2(inner.left() + EDGE, head_y), Align2::LEFT_CENTER, title, FontId::proportional(tokens::TEXT_DISPLAY + 6.0), col.text_primary);
             let pb = Rect::from_center_size(pos2(inner.right() - EDGE - 18.0, head_y), vec2(36.0, 36.0));
             close |= self.power_button(ui, &look, pb, true, acts);
             let av = Rect::from_center_size(pos2(pb.left() - 12.0 - 16.0, head_y), vec2(32.0, 32.0));
@@ -376,26 +390,32 @@ impl Start {
             ui.scope_builder(egui::UiBuilder::new().max_rect(sr), |ui| search_field(ui, &mut self.query, sr.width(), self.rename.is_none()));
             close |= self.enter_pick(ui, &q, &list, acts);
 
-            // ---- thân
-            let body = Rect::from_min_max(pos2(inner.left() + EDGE, inner.top() + 104.0), pos2(inner.right() - EDGE, inner.bottom() - 56.0));
-            if !q.is_empty() || self.page == Page::All {
-                // trang chữ: một cột giữa màn hình, cao tới gần đáy
+            // ---- thân: đổi trang thì trượt theo chiều dọc và hiện dần (Ứng dụng ở dưới trang tile)
+            let t = self.page_at.map_or(1.0, |(at, _)| (at.elapsed().as_secs_f32() / 0.25).min(1.0));
+            if t < 1.0 {
+                ctx.request_repaint();
+            }
+            let e = 1.0 - (1.0 - t).powi(3);
+            let off = (1.0 - e) * 48.0 * self.page_at.map_or(0.0, |(_, d)| d);
+            let mut bui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+            bui.multiply_opacity(e);
+            let ui = &mut bui;
+            let body = Rect::from_min_max(pos2(inner.left() + EDGE, inner.top() + 104.0), pos2(inner.right() - EDGE, inner.bottom() - 56.0)).translate(vec2(0.0, off));
+            if !q.is_empty() {
+                // kết quả tìm: một cột giữa màn hình, cao tới gần đáy
                 let w = body.width().min(PANEL_W);
                 let panel = Rect::from_min_size(pos2(body.center().x - w / 2.0, body.top()), vec2(w, inner.bottom() - 24.0 - body.top()));
                 look.cols = ((w / 104.0).floor() as usize).max(1);
                 let mut pui = ui.new_child(egui::UiBuilder::new().max_rect(panel).layout(egui::Layout::top_down(egui::Align::Min)));
-                if !q.is_empty() {
-                    close |= results(&mut pui, &look, &list, acts);
-                } else {
-                    let (c, back) = self.all_page(&mut pui, &look, &list, &fresh, acts);
-                    close |= c;
-                    if back {
-                        go = Some(Page::Home);
-                    }
+                close |= results(&mut pui, &look, &list, acts);
+            } else if self.page == Page::All {
+                close |= self.apps_view(ui, &look, body, inner, &list, &fresh, acts);
+                if !self.zoom && text_button(ui, &look, pos2(body.left() - 12.0, inner.bottom() - 16.0 + off), &t!("start.button"), Icon::Up) {
+                    go = Some(Page::Home);
                 }
             } else {
                 close |= self.tiles(ui, &look, body, inner, apps, acts);
-                if text_button(ui, &look, pos2(body.left() - 12.0, inner.bottom() - 16.0), &t!("start.all_apps"), Icon::Down) {
+                if text_button(ui, &look, pos2(body.left() - 12.0, inner.bottom() - 16.0 + off), &t!("start.all_apps"), Icon::Down) {
                     go = Some(Page::All);
                 }
             }
@@ -408,6 +428,8 @@ impl Start {
                 self.power_menu = false;
             } else if !self.query.is_empty() {
                 self.query.clear();
+            } else if self.zoom {
+                self.zoom = false;
             } else if self.page == Page::All {
                 go = Some(Page::Home);
             } else {
@@ -653,20 +675,197 @@ impl Start {
         }
 
         // ---- thanh cuộn mảnh ở đáy khi các nhóm rộng hơn màn hình
-        if max > 0.0 {
-            let track = Rect::from_min_max(pos2(body.left(), body.bottom() + 20.0), pos2(body.right(), body.bottom() + 24.0));
-            let resp = ui.interact(track.expand2(vec2(0.0, 6.0)), Id::unique("metro-scroll"), Sense::click_and_drag());
-            let hov = ctx.animate_bool_with_time(Id::unique("metro-scroll-hov"), resp.hovered() || resp.dragged(), 0.12);
-            let thumb_w = (track.width() * body.width() / content_w).max(48.0);
-            let thumb_x = track.left() + (track.width() - thumb_w) * self.scroll / max;
-            if resp.dragged() {
-                self.scroll = (self.scroll + resp.drag_delta().x * max / (track.width() - thumb_w).max(1.0)).clamp(0.0, max);
-            }
-            let h = 2.0 + 4.0 * hov;
-            let thumb = Rect::from_min_size(pos2(thumb_x, track.center().y - h / 2.0), vec2(thumb_w, h));
-            ui.painter().rect_filled(thumb, CornerRadius::same(4), col.text_secondary.gamma_multiply(0.5 + 0.3 * hov));
-        }
+        scroll_bar(ui, look, body, content_w, &mut self.scroll, "metro-scroll");
         close
+    }
+}
+
+/// Thanh cuộn ngang mảnh dưới `body` khi nội dung (`content_w`) rộng hơn nó; kéo để cuộn.
+fn scroll_bar(ui: &mut egui::Ui, look: &Look, body: Rect, content_w: f32, scroll: &mut f32, salt: &'static str) {
+    let (ctx, col) = (look.ctx, look.col);
+    let max = (content_w - body.width()).max(0.0);
+    if max <= 0.0 {
+        return;
+    }
+    // bắt đầu sau nút "Mọi ứng dụng ↓" / "Start ↑" ở góc dưới trái
+    let track = Rect::from_min_max(pos2(body.left() + 160.0, body.bottom() + 20.0), pos2(body.right(), body.bottom() + 24.0));
+    let resp = ui.interact(track.expand2(vec2(0.0, 6.0)), Id::unique(salt), Sense::click_and_drag());
+    let hov = ctx.animate_bool_with_time(Id::unique((salt, "hov")), resp.hovered() || resp.dragged(), 0.12);
+    let thumb_w = (track.width() * body.width() / content_w).max(48.0);
+    let thumb_x = track.left() + (track.width() - thumb_w) * *scroll / max;
+    if resp.dragged() {
+        *scroll = (*scroll + resp.drag_delta().x * max / (track.width() - thumb_w).max(1.0)).clamp(0.0, max);
+    }
+    let h = 2.0 + 4.0 * hov;
+    let thumb = Rect::from_min_size(pos2(thumb_x, track.center().y - h / 2.0), vec2(thumb_w, h));
+    ui.painter().rect_filled(thumb, CornerRadius::same(4), col.text_secondary.gamma_multiply(0.5 + 0.3 * hov));
+}
+
+/// Chia app thành nhóm cho trang Ứng dụng: "Mới cài đặt" (nếu có), rồi '#', rồi A–Z.
+fn letter_groups<'a>(list: &[(u8, &'a AppEntry)], fresh: &[&'a AppEntry]) -> Vec<(Option<char>, Vec<&'a AppEntry>)> {
+    let mut groups: Vec<(Option<char>, Vec<&'a AppEntry>)> = vec![];
+    if !fresh.is_empty() {
+        groups.push((None, fresh.to_vec()));
+    }
+    let mut letters: Vec<(char, Vec<&'a AppEntry>)> = vec![];
+    for (_, a) in list {
+        let l = letter(&a.name);
+        match letters.iter_mut().find(|(c, _)| *c == l) {
+            Some((_, v)) => v.push(a),
+            None => letters.push((l, vec![a])),
+        }
+    }
+    // '#' đứng đầu, như Windows 8.1
+    letters.sort_by_key(|(c, _)| if *c == '#' { ' ' } else { *c });
+    groups.extend(letters.into_iter().map(|(c, v)| (Some(c), v)));
+    groups
+}
+
+impl Start {
+    /// Trang Ứng dụng kiểu Windows 8.1: nhóm "Mới cài đặt", rồi các nhóm chữ cái; mỗi nhóm là
+    /// các cột icon + tên xếp từ trên xuống, cuộn ngang như trang tile. Bấm chữ đầu nhóm: thu nhỏ
+    /// thành lưới chữ cái, bấm một chữ để nhảy tới. Trả đã mở app.
+    #[allow(clippy::too_many_arguments)]
+    fn apps_view(&mut self, ui: &mut egui::Ui, look: &Look, body: Rect, inner: Rect, list: &[(u8, &AppEntry)], fresh: &[&AppEntry], acts: &mut Vec<Action>) -> bool {
+        let (ctx, col) = (look.ctx, look.col);
+        let groups = letter_groups(list, fresh);
+        if groups.is_empty() {
+            ui.painter().text(body.center(), Align2::CENTER_CENTER, t!("start.none"), FontId::proportional(tokens::TEXT_BODY), col.text_secondary);
+            return false;
+        }
+        if self.zoom {
+            self.letter_grid(ui, look, body, &groups);
+            return false;
+        }
+        let rows = (((body.height() - GROUP_HEAD) / APP_H).floor() as usize).max(1);
+
+        // ---- đặt chỗ (toạ độ x tính từ đầu nội dung)
+        let mut x = 0.0;
+        let mut starts = vec![];
+        for (_, v) in &groups {
+            let ncols = v.len().div_ceil(rows);
+            let w = ncols as f32 * APP_W + (ncols.saturating_sub(1)) as f32 * APP_COL_GAP;
+            starts.push((x, w));
+            x += w + LETTER_GAP;
+        }
+        let content_w = x - LETTER_GAP;
+        let max = (content_w - body.width()).max(0.0);
+        if let Some(c) = self.apps_jump.take() {
+            if let Some(i) = groups.iter().position(|(l, _)| *l == Some(c)) {
+                self.apps_scroll = starts[i].0;
+            }
+        }
+        if ui.rect_contains_pointer(inner) {
+            let d = ui.input(|i| i.smooth_scroll_delta);
+            self.apps_scroll -= d.x + d.y;
+        }
+        self.apps_scroll = self.apps_scroll.clamp(0.0, max);
+        let origin = body.left() - self.apps_scroll;
+
+        let clip = Rect::from_x_y_ranges(inner.x_range(), (body.top() - 4.0)..=(body.bottom() + 4.0));
+        let mut gui = ui.new_child(egui::UiBuilder::new().max_rect(clip));
+        gui.set_clip_rect(clip.intersect(ui.clip_rect()));
+        let p = gui.painter().clone();
+        let mut close = false;
+        let name_font = FontId::proportional(tokens::TEXT_BODY);
+        for ((l, apps), (gx, gw)) in groups.iter().zip(&starts) {
+            let left = origin + gx;
+            if left > clip.right() || left + gw < clip.left() {
+                continue;
+            }
+            // ---- chữ đầu nhóm: bấm để thu nhỏ
+            let label = l.map_or_else(|| t!("start.new_apps").to_string(), |c| c.to_string());
+            let lg = p.layout_no_wrap(label, FontId::new(20.0, w11ui::style::bold()), col.text_primary);
+            let head = Rect::from_min_size(pos2(left - 4.0, body.top()), vec2(lg.size().x + 8.0, GROUP_HEAD - GAP));
+            let resp = gui.interact(head, Id::unique(("metro-letter", *l)), Sense::click());
+            let hov = ctx.animate_bool_with_time(Id::unique(("metro-letter-hov", *l)), resp.hovered(), 0.12);
+            if hov > 0.0 {
+                p.rect_filled(head, CornerRadius::same(tokens::RADIUS_SM as u8), col.subtle_hover.gamma_multiply(hov));
+            }
+            p.galley(pos2(left, head.center().y - lg.size().y / 2.0), lg, col.text_primary);
+            if resp.clicked() {
+                self.zoom = true;
+            }
+            // ---- các app: cột từ trên xuống
+            let top = body.top() + GROUP_HEAD;
+            for (i, a) in apps.iter().enumerate() {
+                let (c, r) = (i / rows, i % rows);
+                let rect = Rect::from_min_size(pos2(left + c as f32 * (APP_W + APP_COL_GAP), top + r as f32 * APP_H), vec2(APP_W, APP_H - 4.0));
+                let id = Id::unique(("metro-app", *l, &a.id));
+                let resp = gui.interact(rect, id, Sense::click());
+                let hov = ctx.animate_bool_with_time(id.with("hov"), resp.hovered(), 0.12);
+                let down = resp.is_pointer_button_down_on();
+                if hov > 0.0 {
+                    let fill = if down { col.subtle_pressed } else { col.subtle_hover };
+                    p.rect_filled(rect, CornerRadius::same(tokens::RADIUS_MD as u8), fill.gamma_multiply(hov));
+                }
+                let isz = 32.0 * if down { 0.92 } else { 1.0 };
+                let ir = Rect::from_center_size(pos2(rect.left() + 8.0 + 16.0, rect.center().y), vec2(isz, isz));
+                p.add(plate_tile(ctx, ir, look.tex_px, col, look.cfg));
+                paint_icon(ctx, &p, ir, a.icon.as_deref(), &a.id, look.tex_px, look.dark);
+                if l.is_some() && look.is_new(a) {
+                    p.circle(ir.right_top() + vec2(-1.0, 1.0), 4.0, col.accent, Stroke::new(1.5, col.surface_window));
+                }
+                let tx = rect.left() + 8.0 + 32.0 + 12.0;
+                let mut job = egui::text::LayoutJob::simple(a.name.clone(), name_font.clone(), col.text_primary, rect.right() - 8.0 - tx);
+                job.wrap.max_rows = 2;
+                let g = ui.fonts_mut(|f| f.layout_job(job));
+                p.galley(pos2(tx, rect.center().y - g.size().y / 2.0), g, col.text_primary);
+                if resp.clicked() {
+                    acts.push(Action::Open(a.id.clone()));
+                    close = true;
+                }
+                resp.context_menu(|ui| {
+                    ctxmenu::begin(ui);
+                    if ctxmenu::item(ui, Some(Icon::Open), &t!("dock.open"), "", true).clicked() {
+                        acts.push(Action::Open(a.id.clone()));
+                        close = true;
+                        ui.close();
+                    }
+                    app_pin_items(ui, a, acts);
+                });
+            }
+        }
+        scroll_bar(ui, look, body, content_w, &mut self.apps_scroll, "metro-apps-scroll");
+        close
+    }
+
+    /// Lưới chữ cái (# A–Z) giữa màn hình khi trang Ứng dụng thu nhỏ: chữ có app thì bấm được,
+    /// bấm là nhảy tới nhóm đó; chữ không có app thì mờ.
+    fn letter_grid(&mut self, ui: &mut egui::Ui, look: &Look, body: Rect, groups: &[(Option<char>, Vec<&AppEntry>)]) {
+        let (ctx, col) = (look.ctx, look.col);
+        let letters: Vec<char> = std::iter::once('#').chain('A'..='Z').collect();
+        let cols = ((body.width() / (ZOOM_CELL + GAP)).floor() as usize).clamp(1, 7);
+        let rows = letters.len().div_ceil(cols);
+        let size = vec2(cols as f32 * (ZOOM_CELL + GAP) - GAP, rows as f32 * (ZOOM_CELL + GAP) - GAP);
+        let at = pos2(body.center().x - size.x / 2.0, body.center().y - size.y / 2.0);
+        let p = ui.painter().clone();
+        let mut pick = None;
+        for (i, c) in letters.iter().enumerate() {
+            let r = Rect::from_min_size(at + vec2((i % cols) as f32 * (ZOOM_CELL + GAP), (i / cols) as f32 * (ZOOM_CELL + GAP)), vec2(ZOOM_CELL, ZOOM_CELL));
+            let has = groups.iter().any(|(l, _)| *l == Some(*c));
+            let id = Id::unique(("metro-zoom", *c));
+            let resp = ui.interact(r, id, if has { Sense::click() } else { Sense::hover() });
+            let hov = ctx.animate_bool_with_time(id.with("hov"), has && resp.hovered(), 0.12);
+            let fill = col.fill_control.lerp_to_gamma(col.fill_control_hover, hov);
+            if look.picture {
+                let base = if look.dark { Color32::from_rgba_unmultiplied(32, 32, 32, 170) } else { Color32::from_rgba_unmultiplied(243, 243, 243, 180) };
+                p.rect_filled(r, CornerRadius::same(tokens::RADIUS_LG as u8), base);
+            }
+            p.rect(r, CornerRadius::same(tokens::RADIUS_LG as u8), fill, Stroke::new(1.0, col.stroke_hairline), egui::StrokeKind::Inside);
+            let color = if has { col.text_primary } else { col.text_disabled };
+            p.text(r.center(), Align2::CENTER_CENTER, c.to_string(), FontId::new(32.0, w11ui::style::bold()), color);
+            if has && resp.clicked() {
+                pick = Some(*c);
+            }
+        }
+        if let Some(c) = pick {
+            self.apps_jump = Some(c);
+            self.zoom = false;
+        } else if ctx.input(|i| i.pointer.any_click()) && ctx.pointer_hover_pos().is_some_and(|pp| !Rect::from_min_size(at, size).contains(pp) && body.contains(pp)) {
+            // bấm ra ngoài lưới: về lại danh sách
+            self.zoom = false;
+        }
     }
 }
 
