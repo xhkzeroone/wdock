@@ -402,19 +402,8 @@ fn text_button(ui: &mut egui::Ui, look: &Look, at: Pos2, text: &str, icon: Icon)
     let r = Rect::from_min_size(at - vec2(0.0, 32.0), vec2(g.size().x + 12.0 + 8.0 + 12.0 + 12.0, 32.0));
     let resp = ui.interact(r, Id::unique(("metro-btn", text)), Sense::click());
     let hov = look.ctx.animate_bool_with_time(Id::unique(("metro-btn-hov", text)), resp.hovered(), 0.12);
-    let down = resp.is_pointer_button_down_on();
-    if look.picture {
-        // trên ảnh nền: viên kính như tile (luôn hiện), để nút không chìm vào ảnh
-        paint_backdrop(ui.painter(), look, r, hov);
-        let c = if look.cfg.style == Style::Glass { hover_fill(look, hov, down) } else { frost_fill(look, hov) };
-        ui.painter().rect_filled(r, CornerRadius::same(tokens::RADIUS_LG as u8), c);
-        if look.cfg.style != Style::Glass {
-            ui.painter().rect_stroke(r, CornerRadius::same(tokens::RADIUS_LG as u8), Stroke::new(1.0, col.stroke_hairline), egui::StrokeKind::Inside);
-        }
-    } else {
-        let fill = if down { col.subtle_pressed } else { col.subtle_hover };
-        ui.painter().rect_filled(r, CornerRadius::same(tokens::RADIUS_MD as u8), fill.gamma_multiply(hov));
-    }
+    let fill = if resp.is_pointer_button_down_on() { col.subtle_pressed } else { col.subtle_hover };
+    ui.painter().rect_filled(r, CornerRadius::same(tokens::RADIUS_MD as u8), fill.gamma_multiply(hov));
     ui.painter().galley(pos2(r.left() + 12.0, r.center().y - g.size().y / 2.0), g, col.text_primary);
     w11ui::icons::paint(ui.painter(), Rect::from_center_size(pos2(r.right() - 18.0, r.center().y), vec2(12.0, 12.0)), icon, col.text_primary);
     resp.clicked()
