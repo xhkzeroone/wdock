@@ -5,7 +5,7 @@
 use egui::{pos2, vec2, Color32, CornerRadius, FontId, Response, RichText, Sense, Stroke, StrokeKind, Ui};
 use w11ui::{icons, tokens};
 
-use crate::config::{Config, Hover, StartBg, StartStyle, Style};
+use crate::config::{Config, Hover, StartBg, StartStyle, Style, TileAnim};
 
 thread_local! {
     /// Hộp thoại chọn ảnh nền của Start screen đang mở.
@@ -317,8 +317,8 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                             }
                         });
                     }
-                    c.row(ui, &t!("set.tile_zoom"), Some(&t!("set.tile_zoom_desc")), |ui| {
-                        toggle(ui, &mut cfg.tile_zoom);
+                    c.row(ui, &t!("set.tile_anim"), Some(&t!("set.tile_anim_desc")), |ui| {
+                        segmented(ui, &mut cfg.tile_anim, &[(TileAnim::Off, t!("set.off")), (TileAnim::Zoom, t!("set.anim_zoom")), (TileAnim::Turnstile, t!("set.anim_turnstile"))]);
                     });
                 }
                 c.row(ui, &t!("set.recommended"), Some(&t!("set.recommended_desc")), |ui| {

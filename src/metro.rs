@@ -4,7 +4,7 @@
 //! Gõ là tìm ngay, kết quả và trang Mọi ứng dụng dùng chung với menu Start.
 
 use super::*;
-use crate::config::{Size, TileCfg, TileDrop};
+use crate::config::{Size, TileAnim, TileCfg, TileDrop};
 use w11ui::tile::{Frame, Template, Tile};
 
 /// Một ô của lưới tile, và khe giữa hai ô.
@@ -39,9 +39,22 @@ const LAUNCH_HOLD: f32 = 0.2;
 const LAUNCH_FADE: f32 = 0.25;
 /// Cỡ icon trên tấm phủ màn hình.
 const LAUNCH_ICON: f32 = 96.0;
+/// Turnstile: các tile bắt đầu lật lệch nhau trong `TS_SPAN` giây (trên xuống, trái sang), tile
+/// được mở chờ thêm `TS_TAP`; mỗi tile lật `TS_DUR` giây tới `TS_ANGLE`; nền mờ đi ở cuối trong
+/// `TS_BG`. Lật vào khi mở Start screen: `TS_IN_SPAN`, `TS_IN_DUR`.
+const TS_SPAN: f32 = 0.22;
+const TS_TAP: f32 = 0.06;
+const TS_DUR: f32 = 0.26;
+const TS_BG: f32 = 0.15;
+const TS_ANGLE: f32 = 75.0;
+const TS_IN_SPAN: f32 = 0.15;
+const TS_IN_DUR: f32 = 0.3;
 
 /// Tile vừa bấm mở app.
 pub struct LaunchFx {
+    kind: TileAnim,
+    /// Tile được mở (Turnstile: nó lật sau cùng).
+    tile: String,
     at: std::time::Instant,
     from: Rect,
     icon_from: f32,
@@ -52,15 +65,129 @@ pub struct LaunchFx {
 }
 
 impl LaunchFx {
+    /// Giây đã chạy, quy về tốc độ hoạt ảnh bình thường.
+    fn t(&self) -> f32 {
+        self.at.elapsed().as_secs_f32() / self.factor.max(0.01)
+    }
+
     /// (phóng lên 0..1 đã ease-out, độ hiện của cả Start screen 1..0, xong chưa).
     fn phase(&self) -> (f32, f32, bool) {
-        let t = self.at.elapsed().as_secs_f32() / self.factor.max(0.01);
+        let t = self.t();
+        if self.kind == TileAnim::Turnstile {
+            let end = TS_SPAN + TS_TAP + TS_DUR;
+            let f = ((t - end + TS_BG * 0.6) / TS_BG).clamp(0.0, 1.0);
+            return (0.0, 1.0 - f * f * (3.0 - 2.0 * f), t >= end + TS_BG * 0.4);
+        }
         let z = (t / LAUNCH_ZOOM).min(1.0);
         let e = 1.0 - (1.0 - z).powi(3);
         let f = ((t - LAUNCH_ZOOM - LAUNCH_HOLD) / LAUNCH_FADE).clamp(0.0, 1.0);
         let out = 1.0 - f * f * (3.0 - 2.0 * f);
         (e, out, t >= LAUNCH_ZOOM + LAUNCH_HOLD + LAUNCH_FADE)
     }
+}
+
+/// Turnstile: lúc một tile bắt đầu lật, theo chỗ của nó trong `area` (0..1: trên xuống là chính,
+/// trái sang phải góp ít hơn).
+fn ts_delay(r: Rect, area: Rect) -> f32 {
+    let y = ((r.top() - area.top()) / area.height().max(1.0)).clamp(0.0, 1.0);
+    let x = ((r.left() - area.left()) / area.width().max(1.0)).clamp(0.0, 1.0);
+    0.65 * y + 0.35 * x
+}
+
+/// Vẽ `draw` xoay quanh trục dọc `axis_x` một góc `deg` (dương: mép phải ra phía người nhìn),
+/// có phối cảnh (điểm tụ ở độ cao `cy`, tầm nhìn `depth`), độ hiện `alpha`. Cái được vẽ tách
+/// thành tam giác (chia nhỏ tam giác lớn để ảnh không méo), rồi chiếu từng đỉnh.
+#[allow(clippy::too_many_arguments)]
+fn paint_turned(ctx: &egui::Context, dst: &egui::Painter, axis_x: f32, cy: f32, depth: f32, deg: f32, alpha: f32, draw: impl FnOnce(&egui::Painter)) {
+    let layer = egui::LayerId::new(egui::Order::Background, Id::unique("metro-turn"));
+    draw(&egui::Painter::new(ctx.clone(), layer, Rect::EVERYTHING));
+    let list = ctx.graphics_mut(|g| std::mem::take(g.entry(layer)));
+    let (sin, cos) = deg.to_radians().sin_cos();
+    let project = |p: Pos2| {
+        let dx = p.x - axis_x;
+        let s = depth / (depth - dx * sin).max(depth * 0.05);
+        pos2(axis_x + dx * cos * s, cy + (p.y - cy) * s)
+    };
+    let mut tess = egui::epaint::Tessellator::new(ctx.pixels_per_point(), ctx.tessellation_options(|o| *o), ctx.fonts(|f| f.font_image_resolution()), vec![]);
+    fn leaves(s: egui::Shape, out: &mut Vec<egui::Shape>) {
+        match s {
+            egui::Shape::Vec(v) => v.into_iter().for_each(|s| leaves(s, out)),
+            egui::Shape::Noop | egui::Shape::Callback(_) => {}
+            s => out.push(s),
+        }
+    }
+    let mut shapes = vec![];
+    for c in list.all_entries() {
+        let mut v = vec![];
+        leaves(c.shape.clone(), &mut v);
+        shapes.extend(v.into_iter().map(|s| (c.clip_rect, s)));
+    }
+    for (clip, s) in shapes {
+        let mut m = egui::Mesh::with_texture(s.texture_id());
+        tess.tessellate_shape(s, &mut m);
+        if m.is_empty() {
+            continue;
+        }
+        // cắt theo clip của nó ngay trên mặt phẳng (frame live đang trượt chỉ hiện trong tile)
+        let cut = !clip.contains_rect(m.calc_bounds());
+        let mut out = egui::Mesh::with_texture(m.texture_id);
+        for tri in m.indices.chunks_exact(3) {
+            let v = [m.vertices[tri[0] as usize], m.vertices[tri[1] as usize], m.vertices[tri[2] as usize]];
+            if !cut {
+                split(&mut out, v, &project, alpha, 0);
+                continue;
+            }
+            let poly = clip_poly(v.to_vec(), clip);
+            for i in 1..poly.len().saturating_sub(1) {
+                split(&mut out, [poly[0], poly[i], poly[i + 1]], &project, alpha, 0);
+            }
+        }
+        dst.add(egui::Shape::mesh(out));
+    }
+}
+
+/// Đa giác `poly` cắt theo `clip` (Sutherland–Hodgman), nội suy vị trí, uv và màu ở mép cắt.
+fn clip_poly(mut poly: Vec<egui::epaint::Vertex>, clip: Rect) -> Vec<egui::epaint::Vertex> {
+    use egui::epaint::Vertex;
+    let lerp = |a: &Vertex, b: &Vertex, t: f32| Vertex { pos: a.pos.lerp(b.pos, t), uv: a.uv.lerp(b.uv, t), color: a.color.lerp_to_gamma(b.color, t) };
+    // mỗi cạnh của clip: khoảng cách có dấu (dương = bên trong)
+    let edges: [&dyn Fn(Pos2) -> f32; 4] = [&|p| p.x - clip.left(), &|p| clip.right() - p.x, &|p| p.y - clip.top(), &|p| clip.bottom() - p.y];
+    for d in edges {
+        if poly.is_empty() {
+            break;
+        }
+        let mut next = Vec::with_capacity(poly.len() + 2);
+        for i in 0..poly.len() {
+            let (a, b) = (&poly[i], &poly[(i + 1) % poly.len()]);
+            let (da, db) = (d(a.pos), d(b.pos));
+            if da >= 0.0 {
+                next.push(*a);
+            }
+            if (da >= 0.0) != (db >= 0.0) {
+                next.push(lerp(a, b, da / (da - db)));
+            }
+        }
+        poly = next;
+    }
+    poly
+}
+
+/// Một tam giác vào `out`, chiếu bằng `project`; cạnh dài hơn 24 điểm thì chia làm bốn trước.
+fn split(out: &mut egui::Mesh, v: [egui::epaint::Vertex; 3], project: &impl Fn(Pos2) -> Pos2, alpha: f32, depth: u8) {
+    let long = |a: &egui::epaint::Vertex, b: &egui::epaint::Vertex| a.pos.distance_sq(b.pos) > 24.0 * 24.0;
+    if depth < 5 && (long(&v[0], &v[1]) || long(&v[1], &v[2]) || long(&v[2], &v[0])) {
+        let mid = |a: egui::epaint::Vertex, b: egui::epaint::Vertex| egui::epaint::Vertex { pos: a.pos.lerp(b.pos, 0.5), uv: a.uv.lerp(b.uv, 0.5), color: a.color.lerp_to_gamma(b.color, 0.5) };
+        let (a, b, c) = (mid(v[0], v[1]), mid(v[1], v[2]), mid(v[2], v[0]));
+        for t in [[v[0], a, c], [a, v[1], b], [c, b, v[2]], [a, b, c]] {
+            split(out, t, project, alpha, depth + 1);
+        }
+        return;
+    }
+    let i = out.vertices.len() as u32;
+    for x in v {
+        out.vertices.push(egui::epaint::Vertex { pos: project(x.pos), uv: x.uv, color: x.color.gamma_multiply(alpha) });
+    }
+    out.indices.extend([i, i + 1, i + 2]);
 }
 
 /// Tấm của tile đang mở: từ ô của tile tới `to` (cả Start screen), bo góc bớt dần, icon ở giữa
@@ -487,8 +614,10 @@ impl Start {
             ui.allocate_exact_size(free.size(), Sense::hover());
             ui.multiply_opacity(fade * out);
             let splash = ui.painter().clone();
-            // các tile khác mờ đi khi tile được bấm phóng lên
-            ui.multiply_opacity(1.0 - zoom_e);
+            // các tile khác mờ đi khi tile được bấm phóng lên; Turnstile: tile tự lật, phần còn lại
+            // (tiêu đề, ô tìm, nút) mờ đi ngay lúc đầu
+            let turn = self.launch.as_ref().filter(|l| l.kind == TileAnim::Turnstile).map(|l| (l.t() / 0.15).min(1.0));
+            ui.multiply_opacity(turn.map_or(1.0 - zoom_e, |f| 1.0 - f));
             // mở: trượt lên nhẹ và hiện dần
             let inner = free.translate(vec2(0.0, (1.0 - fade) * 24.0));
             let p = ui.painter().clone();
@@ -539,9 +668,8 @@ impl Start {
                     go = Some(Page::All);
                 }
             }
-            if let Some(l) = &self.launch {
-                let e = self.launch.as_ref().map_or(0.0, |l| l.phase().0);
-                paint_launch(&splash, &look, l, free, e);
+            if let Some(l) = self.launch.as_ref().filter(|l| l.kind == TileAnim::Zoom) {
+                paint_launch(&splash, &look, l, free, l.phase().0);
             }
         });
         if launching.is_some() {
@@ -574,15 +702,42 @@ impl Start {
         area.response.rect
     }
 
+    /// Turnstile của một tile ở ô `r` (`area`: cả Start screen): (góc, độ hiện) khi nó đang lật
+    /// ra (mở app) hay lật vào (vừa mở Start screen), `None` khi đứng yên.
+    fn turn_of(&self, look: &Look, r: Rect, tile: &str, area: Rect) -> Option<(f32, f32)> {
+        if let Some(l) = self.launch.as_ref().filter(|l| l.kind == TileAnim::Turnstile) {
+            let d = if l.tile == tile { TS_SPAN + TS_TAP } else { ts_delay(r, area) * TS_SPAN };
+            let u = ((l.t() - d) / TS_DUR).clamp(0.0, 1.0);
+            // nhanh dần khi lật ra, mờ đi ở nửa sau
+            return Some((TS_ANGLE * u * u, 1.0 - u.powi(3)));
+        }
+        if look.cfg.tile_anim != TileAnim::Turnstile {
+            return None;
+        }
+        let factor = crate::live::anim_factor();
+        if factor <= 0.0 {
+            return None;
+        }
+        let t = self.opened_at?.elapsed().as_secs_f32() / factor;
+        if t >= TS_IN_SPAN + TS_IN_DUR {
+            return None;
+        }
+        look.ctx.request_repaint();
+        let u = ((t - ts_delay(r, area) * TS_IN_SPAN) / TS_IN_DUR).clamp(0.0, 1.0);
+        // lật vào từ phía sau, chậm dần; hiện ra trong nửa đầu
+        let e = 1.0 - (1.0 - u).powi(3);
+        Some((-TS_ANGLE * (1.0 - e), (u * 2.0).min(1.0)))
+    }
+
     /// Độ hiện của Start screen (nền của nó do dock vẽ): mờ dần ở cuối hoạt ảnh mở app.
     pub fn launch_out(&self) -> f32 {
         self.launch.as_ref().map_or(1.0, |l| l.phase().1)
     }
 
     /// Hoạt ảnh mở app từ tile ở ô `r` (không có khi tắt trong cài đặt, hay KDE tắt hoạt ảnh).
-    fn launch_fx(on: bool, r: Rect, size: Size, a: &AppEntry, accent: Option<Color32>) -> Option<LaunchFx> {
+    fn launch_fx(kind: TileAnim, tile: &str, r: Rect, size: Size, a: &AppEntry, accent: Option<Color32>) -> Option<LaunchFx> {
         let factor = crate::live::anim_factor();
-        if !on || factor <= 0.0 {
+        if kind == TileAnim::Off || factor <= 0.0 {
             return None;
         }
         let icon_from = match size {
@@ -590,7 +745,7 @@ impl Start {
             Size::Medium | Size::Wide => 44.0,
             Size::Large => 72.0,
         } * r.width().min(r.height()) / span(size.cells().1.min(size.cells().0));
-        Some(LaunchFx { at: std::time::Instant::now(), from: r, icon_from, icon: a.icon.clone(), id: a.id.clone(), accent, factor })
+        Some(LaunchFx { kind, tile: tile.to_string(), at: std::time::Instant::now(), from: r, icon_from, icon: a.icon.clone(), id: a.id.clone(), accent, factor })
     }
 
     /// Các nhóm tile trong `body`, cuộn ngang (cắt theo bề ngang của `inner`). Trả đã mở app.
@@ -717,10 +872,12 @@ impl Start {
             let resp = tui.interact(t.rect, id, Sense::click_and_drag());
             let k = crate::live::key(&t.tile.id);
             let live = self.live.get(k).filter(|_| t.tile.live);
+            // đang lật (Turnstile): frame live đứng yên như khi trỏ vào, không trượt giữa chừng
+            let turning = self.turn_of(look, t.rect, &t.tile.id, inner).is_some();
             let shown = live.map(|lt| {
                 // lệch pha theo thứ tự tile (tỉ lệ vàng): hai tile gần nhau không lật cùng lúc
                 let phase = (i as f64 * 0.618_034).fract() * HOLD;
-                let (s, w) = flip(&mut self.flips, k, faces(lt, t.tile.size).len(), phase, resp.hovered(), now, factor);
+                let (s, w) = flip(&mut self.flips, k, faces(lt, t.tile.size).len(), phase, resp.hovered() || turning, now, factor);
                 wait = wait.min(w);
                 s
             });
@@ -732,14 +889,25 @@ impl Start {
             if dragged {
                 tp.multiply_opacity(0.3);
             }
-            paint_tile(&tp, look, Rect::from_center_size(t.rect.center(), t.rect.size() * s), t.app, t.tile.size, hov, live, shown);
+            let tr = Rect::from_center_size(t.rect.center(), t.rect.size() * s);
+            match self.turn_of(look, t.rect, &t.tile.id, inner) {
+                // lật: vẽ cả tile (chữ, nội dung live) rồi chiếu theo phối cảnh; không theo độ mờ
+                // của phần còn lại, và ra được ngoài dải tile (tới mép Start screen)
+                Some((deg, a)) => {
+                    if a > 0.004 && t.rect.intersects(clip) {
+                        let wp = ctx.layer_painter(tui.layer_id()).with_clip_rect(inner);
+                        paint_turned(ctx, &wp, inner.left(), inner.center().y, inner.width() * 1.6, deg, a, |sp| paint_tile(sp, look, tr, t.app, t.tile.size, hov, live, shown));
+                    }
+                }
+                None => paint_tile(&tp, look, tr, t.app, t.tile.size, hov, live, shown),
+            }
             if let Some(pp) = resp.interact_pointer_pos().filter(|_| resp.drag_started()) {
                 self.drag = Some(Drag { id: t.tile.id.clone(), grab: pp - t.rect.min, size: t.tile.size });
             }
             if resp.clicked() {
                 acts.push(Action::Open(t.app.id.clone()));
                 close = true;
-                launch = Self::launch_fx(look.cfg.tile_zoom, t.rect, t.tile.size, t.app, live.and_then(Tile::accent_color));
+                launch = Self::launch_fx(look.cfg.tile_anim, &t.tile.id, t.rect, t.tile.size, t.app, live.and_then(Tile::accent_color));
             }
             let resp = if self.drag.is_none() { resp.on_hover_text_at_pointer(&t.app.name) } else { resp };
             resp.context_menu(|ui| {
@@ -747,7 +915,7 @@ impl Start {
                 if ctxmenu::item(ui, Some(Icon::Open), &t!("dock.open"), "", true).clicked() {
                     acts.push(Action::Open(t.app.id.clone()));
                     close = true;
-                    launch = Self::launch_fx(look.cfg.tile_zoom, t.rect, t.tile.size, t.app, live.and_then(Tile::accent_color));
+                    launch = Self::launch_fx(look.cfg.tile_anim, &t.tile.id, t.rect, t.tile.size, t.app, live.and_then(Tile::accent_color));
                     ui.close();
                 }
                 ctxmenu::submenu(ui, None, &t!("start.resize"), |ui| {
@@ -1090,9 +1258,60 @@ mod tests {
         assert!(w.is_infinite());
     }
 
+    /// Chạy `paint_turned` với một hình chữ nhật 100..200 × 100..200, trục ở x = 0, trả khung
+    /// của cái đã vẽ.
+    fn turned_bounds(deg: f32) -> Rect {
+        let ctx = egui::Context::default();
+        let mut got = Rect::NOTHING;
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let ctx = ui.ctx().clone();
+            let dst = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("t")));
+            paint_turned(&ctx, &dst, 0.0, 150.0, 1000.0, deg, 1.0, |p| {
+                p.rect_filled(Rect::from_min_max(pos2(100.0, 100.0), pos2(200.0, 200.0)), 0, Color32::RED);
+            });
+        });
+        for c in &out.shapes {
+            if let egui::Shape::Mesh(m) = &c.shape {
+                for v in &m.vertices {
+                    got.extend_with(v.pos);
+                }
+            }
+        }
+        got
+    }
+
+    #[test]
+    fn clip_poly_cuts_at_the_rect() {
+        let v = |x: f32, y: f32| egui::epaint::Vertex { pos: pos2(x, y), uv: pos2(x / 100.0, y / 100.0), color: Color32::WHITE };
+        let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(50.0, 50.0));
+        let p = clip_poly(vec![v(0.0, 0.0), v(100.0, 0.0), v(0.0, 100.0)], clip);
+        assert!(p.iter().all(|x| clip.expand(0.001).contains(x.pos)));
+        // uv nội suy theo vị trí
+        assert!(p.iter().all(|x| (x.uv.x - x.pos.x / 100.0).abs() < 1e-4));
+        // ngoài hẳn: hết
+        assert!(clip_poly(vec![v(60.0, 60.0), v(90.0, 60.0), v(60.0, 90.0)], clip).is_empty());
+    }
+
+    #[test]
+    fn turned_projects_around_the_left_axis() {
+        // không xoay: như cũ (trừ viền khử răng cưa nửa điểm)
+        let r = turned_bounds(0.0);
+        assert!((r.left() - 100.0).abs() < 1.0 && (r.right() - 200.0).abs() < 1.0, "{r:?}");
+        // mép phải ra phía người nhìn: hẹp lại theo cos, to ra theo phối cảnh, vẫn quanh y = 150
+        let r = turned_bounds(60.0);
+        let s = 1000.0 / (1000.0 - 200.0 * 60f32.to_radians().sin());
+        assert!((r.right() - 200.0 * 0.5 * s).abs() < 1.5, "{r:?}");
+        assert!((r.bottom() - (150.0 + 50.0 * s)).abs() < 1.5, "{r:?}");
+        // lật vào từ phía sau: nhỏ lại
+        let r = turned_bounds(-60.0);
+        assert!(r.height() < 100.0 && r.right() < 110.0, "{r:?}");
+    }
+
     #[test]
     fn launch_zooms_holds_then_fades() {
         let at = |secs: f32, factor: f32| LaunchFx {
+            kind: TileAnim::Zoom,
+            tile: "a".into(),
             at: std::time::Instant::now() - std::time::Duration::from_secs_f32(secs),
             from: Rect::from_min_size(pos2(0.0, 0.0), vec2(104.0, 104.0)),
             icon_from: 44.0,

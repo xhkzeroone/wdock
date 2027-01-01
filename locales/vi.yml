@@ -114,8 +114,10 @@ set:
   bg_choose: Chọn ảnh nền
   bg_images: Ảnh
   bg_none: Chưa chọn ảnh
-  tile_zoom: Hiệu ứng mở app
-  tile_zoom_desc: Tile được mở phóng lên phủ màn hình
+  tile_anim: Hiệu ứng tile
+  tile_anim_desc: "Khi mở app từ tile (Turnstile: cả khi mở Start)"
+  anim_zoom: Phóng to
+  anim_turnstile: Turnstile
   recommended: Hiện mục Đề xuất
   recommended_desc: App mới cài và file mở gần đây, dưới các app đã ghim
   genie: Thu nhỏ kiểu Genie (macOS)
