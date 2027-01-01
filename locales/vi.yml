@@ -100,6 +100,11 @@ set:
   magnify: Phóng tới
   previews: Xem trước cửa sổ
   behavior: Hoạt động
+  tab_look: Giao diện
+  tab_hover: Trỏ chuột
+  tab_start: Start
+  tab_behavior: Hoạt động
+  tab_effects: Hiệu ứng
   start_menu: Menu Start
   start_style: Kiểu Start
   start_style_desc: Menu trên nút Start, hoặc Start screen toàn màn hình với các tile

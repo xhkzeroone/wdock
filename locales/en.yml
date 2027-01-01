@@ -100,6 +100,11 @@ set:
   magnify: Grow to
   previews: Window previews
   behavior: Behavior
+  tab_look: Look
+  tab_hover: Hover
+  tab_start: Start
+  tab_behavior: Behavior
+  tab_effects: Effects
   start_menu: Start menu
   start_style: Start
   start_style_desc: A menu above the Start button, or a full-screen Start screen with tiles

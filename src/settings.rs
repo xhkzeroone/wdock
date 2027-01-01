@@ -90,13 +90,60 @@ impl Card {
     }
 }
 
-/// Một nhóm: tiêu đề nhỏ phía trên, rồi thẻ chứa các dòng.
-fn section(ui: &mut Ui, title: String, body: impl FnOnce(&mut Ui, &mut Card)) {
+/// Các tab của bảng (tên tab là tiêu đề của nhóm trong đó).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Look,
+    Hover,
+    Start,
+    Behavior,
+    Effects,
+}
+
+const TAB_ID: &str = "wdock-settings-tab";
+/// Chiều cao lớn nhất của phần nội dung đã gặp: đổi tab thì bảng không co giãn, nhảy mép trên.
+const TAB_H_ID: &str = "wdock-settings-tab-h";
+
+/// Dải tab nội dung (luật Tabs): cao 30, lề 8, cách nhau 2; tab chọn chữ đậm hơn và vạch 3
+/// màu nhấn ở đáy thụt 8; cả dải có vạch mảnh ở đáy.
+fn tab_strip(ui: &mut Ui, cur: &mut Tab) {
+    let col = tokens::colors(ui.visuals());
+    let tabs = [(Tab::Look, t!("set.tab_look")), (Tab::Hover, t!("set.tab_hover")), (Tab::Start, t!("set.tab_start")), (Tab::Behavior, t!("set.tab_behavior")), (Tab::Effects, t!("set.tab_effects"))];
+    let font = FontId::proportional(tokens::TEXT_BODY);
+    let top = ui.cursor().min;
+    let mut x = top.x;
+    for (tab, name) in tabs {
+        let on = *cur == tab;
+        let color = if on { col.text_strong } else { col.text_secondary };
+        let g = ui.painter().layout_no_wrap(name, font.clone(), color);
+        let r = egui::Rect::from_min_size(pos2(x, top.y), vec2(g.size().x + 16.0, 30.0));
+        let resp = ui.interact(r, egui::Id::unique(("wdock-settings-tab", tab as u8)), Sense::click());
+        if resp.hovered() && !on {
+            let fill = if resp.is_pointer_button_down_on() { col.subtle_pressed } else { col.subtle_hover };
+            ui.painter().rect_filled(r.shrink2(vec2(0.0, 3.0)), CornerRadius::same(tokens::RADIUS_MD as u8), fill);
+        }
+        ui.painter().galley(pos2(r.left() + 8.0, r.center().y - g.size().y / 2.0), g, color);
+        if on {
+            ui.painter().line_segment([pos2(r.left() + 8.0, r.bottom() - 1.5), pos2(r.right() - 8.0, r.bottom() - 1.5)], Stroke::new(3.0, col.accent));
+        }
+        if resp.clicked() {
+            *cur = tab;
+        }
+        x = r.right() + 2.0;
+    }
+    let w = ui.available_width();
+    ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
+    ui.painter().hline(top.x..=top.x + w, top.y + 30.0 + 0.5, Stroke::new(1.0, col.stroke_hairline));
+}
+
+/// Nhóm của tab `on` (các nhóm khác không vẽ): thẻ chứa các dòng.
+fn section(ui: &mut Ui, on: bool, body: impl FnOnce(&mut Ui, &mut Card)) {
+    if !on {
+        return;
+    }
     let dark = ui.visuals().dark_mode;
     let col = tokens::colors(ui.visuals());
-    ui.add_space(14.0);
-    ui.label(RichText::new(title).font(FontId::new(tokens::TEXT_BODY, w11ui::style::bold())).color(col.text_primary));
-    ui.add_space(6.0);
+    ui.add_space(12.0);
     let fill = if dark { Color32::from_white_alpha(9) } else { Color32::from_white_alpha(190) };
     egui::Frame::new()
         .fill(fill)
@@ -259,11 +306,18 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
             });
 
             ui.add_space(4.0);
+            let tab_id = egui::Id::unique(TAB_ID);
+            let mut tab = ui.ctx().data(|d| d.get_temp::<Tab>(tab_id)).unwrap_or(Tab::Look);
+            tab_strip(ui, &mut tab);
+            ui.ctx().data_mut(|d| d.insert_temp(tab_id, tab));
             let max_h = (ui.ctx().content_rect().height() - 200.0).max(240.0);
             // Area tự đo cỡ theo khung trước: đặt sẵn chiều cao để lần mở đầu không bị co thấp
             egui::ScrollArea::vertical().max_height(max_h).min_scrolled_height(max_h.min(900.0)).auto_shrink([false, true]).show(ui, |ui| {
             ui.set_width(W);
-            section(ui, t!("set.look"), |ui, c| {
+            let h_id = egui::Id::unique(TAB_H_ID);
+            let top = ui.cursor().min.y;
+            ui.set_min_height(ui.ctx().data(|d| d.get_temp::<f32>(h_id)).unwrap_or(0.0));
+            section(ui, tab == Tab::Look, |ui, c| {
                 c.row(ui, &t!("set.icon_size"), None, |ui| slider(ui, &mut cfg.icon_size, 20.0..=64.0, 1.0, px));
                 c.row(ui, &t!("set.radius"), None, |ui| slider(ui, &mut cfg.radius, 0.0..=32.0, 1.0, px));
                 c.row(ui, &t!("set.style"), Some(&t!("set.style_desc")), |ui| {
@@ -286,7 +340,7 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                 });
             });
 
-            section(ui, t!("set.hover"), |ui, c| {
+            section(ui, tab == Tab::Hover, |ui, c| {
                 // nền tô theo khung icon luôn có; chỉ chọn có phóng to hay không
                 c.row(ui, &t!("set.grow"), None, |ui| {
                     let mut g = cfg.hover.grows();
@@ -301,7 +355,7 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                 });
             });
 
-            section(ui, t!("set.start_menu"), |ui, c| {
+            section(ui, tab == Tab::Start, |ui, c| {
                 c.row(ui, &t!("set.start_style"), Some(&t!("set.start_style_desc")), |ui| {
                     segmented(ui, &mut cfg.start_style, &[(StartStyle::Win11, t!("set.start_win11")), (StartStyle::Metro, t!("set.start_metro"))]);
                 });
@@ -326,7 +380,7 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                 });
             });
 
-            section(ui, t!("set.behavior"), |ui, c| {
+            section(ui, tab == Tab::Behavior, |ui, c| {
                 c.row(ui, &t!("set.screen"), None, |ui| {
                     let label = |o: &str| match o {
                         "" => t!("set.screen_auto"),
@@ -359,6 +413,8 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                     c.row(ui, &t!("set.window_gap"), Some(&t!("set.window_gap_desc")), |ui| slider(ui, &mut cfg.window_gap, 0.0..=48.0, 1.0, px));
                 }
                 c.row(ui, &t!("set.margin"), None, |ui| slider(ui, &mut cfg.margin, 0.0..=32.0, 1.0, px));
+            });
+            section(ui, tab == Tab::Effects, |ui, c| {
                 // hiệu ứng của KWin, không nằm trong config.json: hỏi KWin một lần mỗi lần mở bảng
                 let id = egui::Id::unique(GENIE_ID);
                 let genie = ui.ctx().data_mut(|d| *d.get_temp_mut_or_insert_with(id, crate::kwin::genie));
@@ -422,6 +478,11 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                         }
                     });
                 }
+            });
+            let h = ui.cursor().min.y - top;
+            ui.ctx().data_mut(|d| {
+                let m = d.get_temp_mut_or_insert_with(h_id, || 0.0f32);
+                *m = m.max(h);
             });
             ui.add_space(14.0);
             ui.horizontal(|ui| {
