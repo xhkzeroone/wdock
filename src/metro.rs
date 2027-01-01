@@ -303,7 +303,7 @@ fn paint_tile(p: &egui::Painter, look: &Look, r: Rect, a: &AppEntry, size: Size,
     }
     if glass {
         // kính lỏng: rê chuột chỉ sáng lên nhẹ, không phủ lớp control đục
-        p.rect_filled(r, radius, col.subtle_hover.gamma_multiply(hov));
+        p.rect_filled(r, radius, hover_fill(look, hov, false));
     } else if look.picture {
         p.rect_filled(r, radius, frost_fill(look, hov));
     } else {
@@ -349,7 +349,21 @@ fn paint_tile(p: &egui::Painter, look: &Look, r: Rect, a: &AppEntry, size: Size,
 /// Lớp control của tile kính mờ: trong mờ (`fill-control` của theme là màu đặc, sẽ che mất
 /// ảnh mờ phía sau), sáng lên khi rê chuột.
 fn frost_fill(look: &Look, hov: f32) -> Color32 {
-    if look.dark { Color32::from_white_alpha((10.0 + 12.0 * hov) as u8) } else { Color32::from_white_alpha((70.0 + 50.0 * hov) as u8) }
+    if look.dark { Color32::from_white_alpha((10.0 + 30.0 * hov) as u8) } else { Color32::from_white_alpha((70.0 + 100.0 * hov) as u8) }
+}
+
+/// Nền khi rê chuột (`hov` 0..1; `down`: đang nhấn). Trên ảnh nền sáng hơn `subtle-hover` của
+/// theme, vì nền sau đã tối / rối; nhấn thì dịu lại.
+fn hover_fill(look: &Look, hov: f32, down: bool) -> Color32 {
+    let c = match (look.picture, look.dark, down) {
+        (false, _, false) => look.col.subtle_hover,
+        (false, _, true) => look.col.subtle_pressed,
+        (true, true, false) => Color32::from_white_alpha(40),
+        (true, true, true) => Color32::from_white_alpha(26),
+        (true, false, false) => Color32::from_white_alpha(130),
+        (true, false, true) => Color32::from_white_alpha(90),
+    };
+    c.gamma_multiply(hov)
 }
 
 /// Nền của một tile khi Start screen nằm trên ảnh: phần ảnh nền sau tile, đã làm mờ (kính mờ),
@@ -371,7 +385,7 @@ fn paint_backdrop(p: &egui::Painter, look: &Look, r: Rect, hov: f32) {
             (true, true) => 0.32,
             (true, false) => 0.45,
             (false, _) => 0.6,
-        } + 0.08 * hov;
+        } + if look.dark { 0.0 } else { 0.08 * hov }; // tint tối thêm thì tile tối đi khi rê chuột
         p.add(crate::glass::shape(r, tokens::RADIUS_LG, &crate::glass::Glass { dark: look.dark, tint, pointer, strength: 1.0 }));
     } else {
         // Acrylic: màu nền của theme phủ lên ảnh mờ; chưa có ảnh mờ thì đục hơn
@@ -823,7 +837,7 @@ impl Start {
             let resp = gui.interact(head, Id::unique(("metro-letter", *l)), Sense::click());
             let hov = ctx.animate_bool_with_time(Id::unique(("metro-letter-hov", *l)), resp.hovered(), 0.12);
             if hov > 0.0 {
-                p.rect_filled(head, CornerRadius::same(tokens::RADIUS_SM as u8), col.subtle_hover.gamma_multiply(hov));
+                p.rect_filled(head, CornerRadius::same(tokens::RADIUS_SM as u8), hover_fill(look, hov, false));
             }
             p.galley(pos2(left, head.center().y - lg.size().y / 2.0), lg, col.text_primary);
             if resp.clicked() {
@@ -839,12 +853,21 @@ impl Start {
                 let hov = ctx.animate_bool_with_time(id.with("hov"), resp.hovered(), 0.12);
                 let down = resp.is_pointer_button_down_on();
                 if hov > 0.0 {
-                    let fill = if down { col.subtle_pressed } else { col.subtle_hover };
+                    let fill = hover_fill(look, 1.0, down);
                     p.rect_filled(rect, CornerRadius::same(tokens::RADIUS_MD as u8), fill.gamma_multiply(hov));
                 }
                 let isz = 32.0 * if down { 0.92 } else { 1.0 };
                 let ir = Rect::from_center_size(pos2(rect.left() + 8.0 + 16.0, rect.center().y), vec2(isz, isz));
-                p.add(plate_tile(ctx, ir, look.tex_px, col, look.cfg));
+                if look.picture {
+                    // trên ảnh nền: khung icon là kính như tile (ảnh mờ sau nó, Acrylic hay kính lỏng)
+                    let pr = Rect::from_center_size(ir.center(), vec2(40.0, 40.0));
+                    paint_backdrop(&p, look, pr, hov);
+                    if look.cfg.style != Style::Glass {
+                        p.rect(pr, CornerRadius::same(tokens::RADIUS_LG as u8), frost_fill(look, hov), Stroke::new(1.0, col.stroke_hairline), egui::StrokeKind::Inside);
+                    }
+                } else {
+                    p.add(plate_tile(ctx, ir, look.tex_px, col, look.cfg));
+                }
                 paint_icon(ctx, &p, ir, a.icon.as_deref(), &a.id, look.tex_px, look.dark);
                 if l.is_some() && look.is_new(a) {
                     p.circle(ir.right_top() + vec2(-1.0, 1.0), 4.0, col.accent, Stroke::new(1.5, col.surface_window));
@@ -895,7 +918,7 @@ impl Start {
                 paint_backdrop(&p, look, r, hov);
             }
             if look.picture && look.cfg.style == Style::Glass {
-                p.rect_filled(r, CornerRadius::same(tokens::RADIUS_LG as u8), col.subtle_hover.gamma_multiply(hov));
+                p.rect_filled(r, CornerRadius::same(tokens::RADIUS_LG as u8), hover_fill(look, hov, false));
             } else {
                 let fill = if look.picture { frost_fill(look, hov) } else { fill };
                 p.rect(r, CornerRadius::same(tokens::RADIUS_LG as u8), fill, Stroke::new(1.0, col.stroke_hairline), egui::StrokeKind::Inside);
