@@ -53,6 +53,9 @@ start:
   name_group: Name group
   resize: Resize
   wide: Wide
+  recent: Recent
+  live_off: Turn live tile off
+  live_on: Turn live tile on
 power:
   lock: Lock
   sleep: Sleep

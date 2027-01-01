@@ -53,6 +53,9 @@ start:
   name_group: Đặt tên nhóm
   resize: Đổi cỡ
   wide: Rộng
+  recent: Gần đây
+  live_off: Tắt live tile
+  live_on: Bật live tile
 power:
   lock: Khoá máy
   sleep: Ngủ

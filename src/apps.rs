@@ -122,7 +122,7 @@ fn parse_extra(text: &str, lang: &str) -> (Option<String>, Vec<AppAction>) {
     (wm_class, actions)
 }
 
-fn exec_basename(exec: &str) -> Option<String> {
+pub(crate) fn exec_basename(exec: &str) -> Option<String> {
     // bỏ "env" và các gán biến "A=1" đứng trước chương trình
     let first = split_exec(exec).into_iter().find(|w| w != "env" && !(w.contains('=') && !w.starts_with('/')))?;
     let base = first.rsplit('/').next()?.to_lowercase();
@@ -211,7 +211,7 @@ impl Apps {
 }
 
 /// Tách dòng `Exec=` thành các từ (dấu nháy kép và `\` theo đặc tả desktop entry).
-fn split_exec(exec: &str) -> Vec<String> {
+pub(crate) fn split_exec(exec: &str) -> Vec<String> {
     let mut out = vec![];
     let mut cur = String::new();
     let mut quoted = false;
@@ -277,7 +277,7 @@ fn terminal() -> String {
     "xterm".into()
 }
 
-fn in_path(prog: &str) -> bool {
+pub(crate) fn in_path(prog: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(prog).is_file()))
 }
 

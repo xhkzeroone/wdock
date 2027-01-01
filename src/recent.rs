@@ -12,29 +12,53 @@ pub struct RecentFile {
     pub when: u64,
 }
 
+/// File của danh sách.
+pub fn path() -> PathBuf {
+    w11ui::xdg::data_home().join("recently-used.xbel")
+}
+
 /// Tối đa `n` file còn tồn tại, mới nhất trước.
 pub fn load(n: usize) -> Vec<RecentFile> {
-    let p = w11ui::xdg::data_home().join("recently-used.xbel");
-    let Ok(text) = std::fs::read_to_string(p) else { return vec![] };
+    load_used(n).into_iter().map(|u| u.file).collect()
+}
+
+/// Một file gần đây và các app đã mở nó (`name`, `exec` của `<bookmark:application>`).
+pub struct Used {
+    pub file: RecentFile,
+    pub apps: Vec<(String, String)>,
+}
+
+/// Như [`load`], kèm app đã mở từng file.
+pub fn load_used(n: usize) -> Vec<Used> {
+    let Ok(text) = std::fs::read_to_string(path()) else { return vec![] };
     let mut v = parse(&text);
-    v.sort_by(|a, b| b.2.cmp(&a.2));
-    let mut out: Vec<RecentFile> = vec![];
-    for (path, mime, when) in v {
+    v.sort_by_key(|b| std::cmp::Reverse(b.when));
+    let mut out: Vec<Used> = vec![];
+    for b in v {
         if out.len() >= n {
             break;
         }
-        if out.iter().any(|f| f.path == path) || !path.is_file() {
+        if out.iter().any(|u| u.file.path == b.path) || !b.path.is_file() {
             continue;
         }
-        let name = path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let mime = mime.or_else(|| w11ui::xdg::mime_from_name(&name)).unwrap_or_else(|| "application/octet-stream".into());
-        out.push(RecentFile { icons: w11ui::xdg::mime_icon_names(&mime), path, name, when });
+        let name = b.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let mime = b.mime.or_else(|| w11ui::xdg::mime_from_name(&name)).unwrap_or_else(|| "application/octet-stream".into());
+        out.push(Used { file: RecentFile { icons: w11ui::xdg::mime_icon_names(&mime), path: b.path, name, when: b.when }, apps: b.apps });
     }
     out
 }
 
-/// Các `<bookmark>` trỏ tới file trên máy: (đường dẫn, MIME type, lúc dùng gần nhất).
-fn parse(text: &str) -> Vec<(PathBuf, Option<String>, u64)> {
+/// Một `<bookmark>` trỏ tới file trên máy.
+struct Bookmark {
+    path: PathBuf,
+    mime: Option<String>,
+    /// Lúc dùng gần nhất, giây Unix.
+    when: u64,
+    /// `<bookmark:application name exec>`.
+    apps: Vec<(String, String)>,
+}
+
+fn parse(text: &str) -> Vec<Bookmark> {
     let mut out = vec![];
     let mut rest = text;
     while let Some(i) = rest.find("<bookmark ") {
@@ -48,7 +72,16 @@ fn parse(text: &str) -> Vec<(PathBuf, Option<String>, u64)> {
         let path = PathBuf::from(percent_decode(path));
         let when = ["visited", "modified", "added"].iter().filter_map(|k| attr(head, k).and_then(|t| iso_time(&t))).max().unwrap_or(0);
         let mime = body.find("mime-type ").and_then(|j| attr(&body[j..], "type"));
-        out.push((path, mime, when));
+        let mut apps = vec![];
+        let mut b = body;
+        while let Some(j) = b.find("<bookmark:application ") {
+            b = &b[j + 21..];
+            let tag = &b[..b.find('>').unwrap_or(b.len())];
+            if let (Some(n), Some(e)) = (attr(tag, "name"), attr(tag, "exec")) {
+                apps.push((n, e.trim_matches('\'').to_string()));
+            }
+        }
+        out.push(Bookmark { path, mime, when, apps });
     }
     out
 }
@@ -138,17 +171,19 @@ mod tests {
     #[test]
     fn xbel() {
         let t = r#"<xbel><bookmark href="file:///home/a/T%C3%A0i%20li%E1%BB%87u.txt" added="2026-12-30T02:07:15Z" modified="2026-12-30T02:07:15.2Z" visited="2026-12-31T00:00:00Z">
-            <info><metadata><mime:mime-type type="text/plain"/></metadata></info></bookmark>
+            <info><metadata><mime:mime-type type="text/plain"/><bookmark:applications><bookmark:application name="org.kde.kate" exec="&apos;kate -b %u&apos;" count="1"/></bookmark:applications></metadata></info></bookmark>
             <bookmark href="https://x.y/?a=1&amp;b=2" added="2026-12-30T02:07:15Z"></bookmark>
             <bookmark href="file:///a&amp;b" modified="1970-01-02T00:00:00Z"></bookmark></xbel>"#;
         let v = parse(t);
         assert_eq!(v.len(), 2);
-        assert_eq!(v[0].0, PathBuf::from("/home/a/Tài liệu.txt"));
-        assert_eq!(v[0].1.as_deref(), Some("text/plain"));
-        assert_eq!(v[0].2, iso_time("2026-12-31T00:00:00Z").unwrap());
-        assert_eq!(v[1].0, PathBuf::from("/a&b"));
-        assert_eq!(v[1].1, None);
-        assert_eq!(v[1].2, 86400);
+        assert_eq!(v[0].path, PathBuf::from("/home/a/Tài liệu.txt"));
+        assert_eq!(v[0].mime.as_deref(), Some("text/plain"));
+        assert_eq!(v[0].when, iso_time("2026-12-31T00:00:00Z").unwrap());
+        assert_eq!(v[0].apps, [("org.kde.kate".to_string(), "kate -b %u".to_string())]);
+        assert_eq!(v[1].path, PathBuf::from("/a&b"));
+        assert_eq!(v[1].mime, None);
+        assert_eq!(v[1].when, 86400);
+        assert!(v[1].apps.is_empty());
         assert_eq!(iso_time("2000-03-01T00:00:00Z"), Some(951868800));
     }
 }

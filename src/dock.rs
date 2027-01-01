@@ -80,6 +80,8 @@ pub enum Action {
     StartFront(String),
     /// Đổi cỡ một tile của Start screen.
     TileResize(String, crate::config::Size),
+    /// Bật / tắt nội dung live của một tile.
+    TileLive(String, bool),
     /// Kéo thả một tile của Start screen.
     TileMove(String, crate::config::TileDrop),
     /// Đổi tên nhóm tile thứ i.

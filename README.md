@@ -67,7 +67,14 @@ Fluent tiles (rules: [`w11ui/docs/design/6-tiles.md`](w11ui/docs/design/6-tiles.
   visible and usable below the Start screen.
 - The first time, the apps pinned to the Start menu become medium tiles in one group; after
   that the tiles are their own list (`tile_groups` in the config).
-- Live tiles (content from the app) are not drawn yet: every tile shows the icon and name.
+- **Live tiles**: an app (or its `--tile` command) writes
+  `$XDG_CACHE_HOME/w11ui/tiles/<desktop-id>.json` with `w11ui::tile::publish`; the dock watches the
+  folder and redraws at once. Frames from templates (`icon`, `text`, `big-text`, `image`, `peek`,
+  `list`) turn every 6 s, sliding up (instantly when KDE animations are off, held while the pointer
+  is on the tile), with a badge and the tile's accent; expired content goes back to the icon.
+  `X-W11-Tile=<command>` / `X-W11-Tile-Interval=<seconds>` in the desktop entry lets the dock run the
+  command on a schedule while the app is closed. Apps without a tile of their own get a **Recent**
+  tile: the files they opened last (`recently-used.xbel`). Right click → Turn live tile off / on.
 
 ### Settings
 

@@ -2,6 +2,7 @@
 //! ghim và mục Đề xuất (app mới cài, file mở gần đây), trang "Mọi ứng dụng" có nhóm app mới cài
 //! rồi lưới A–Z; tên người dùng và nút nguồn ở dưới.
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, FontId, Id, Key, Pos2, Rect, Sense, Stroke};
@@ -72,6 +73,10 @@ pub struct Start {
     drag: Option<metro::Drag>,
     /// Start screen: nhóm đang đổi tên (chỉ số, chữ đang gõ).
     rename: Option<(usize, String)>,
+    /// Start screen: nội dung live của các tile (khoá `live::key`), do dock đặt khi đổi.
+    pub live: HashMap<String, w11ui::tile::Tile>,
+    /// Start screen: frame đang hiện của từng tile (chỉ số, lúc lên, đã lật lần nào chưa).
+    flips: HashMap<String, (usize, f64, bool)>,
 }
 
 #[path = "metro.rs"]
@@ -202,6 +207,8 @@ impl Start {
             scroll: 0.0,
             drag: None,
             rename: None,
+            live: HashMap::new(),
+            flips: HashMap::new(),
         }
     }
 

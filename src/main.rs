@@ -17,6 +17,7 @@ mod gl;
 mod glass;
 mod ime;
 mod kwin;
+mod live;
 mod preview;
 mod recent;
 mod settings;
@@ -183,6 +184,10 @@ pub struct State {
     apps: Apps,
     /// Dấu thời gian các thư mục `applications`: đổi (cài / gỡ app) thì đọc lại danh sách app.
     apps_stamp: Vec<Option<SystemTime>>,
+    /// Lần đọc lại danh sách app thứ mấy (để `live` đọc lại lệnh cập nhật tile).
+    apps_gen: u64,
+    /// Nội dung live của các tile trên Start screen.
+    live: live::Live,
     /// Số mục trong thùng rác (đọc lại mỗi giây).
     trash: usize,
     app_of: HashMap<String, Option<String>>,
@@ -438,6 +443,12 @@ impl State {
                     self.save_cfg();
                 }
             }
+            Action::TileLive(id, on) => {
+                if let Some(t) = self.cfg.tile_mut(&id) {
+                    t.live = on;
+                    self.save_cfg();
+                }
+            }
             Action::TileMove(id, to) => {
                 self.cfg.move_tile(&id, to);
                 self.save_cfg();
@@ -537,9 +548,11 @@ impl State {
         if stamp != self.apps_stamp {
             self.apps_stamp = stamp;
             self.apps = Apps::load();
+            self.apps_gen += 1;
             self.app_of.clear();
             self.dirty = true;
         }
+        self.live.tick(&self.cfg, &self.apps, self.apps_gen);
         let t = mtime(&config::path());
         if t != self.cfg_mtime {
             self.cfg_mtime = t;
@@ -949,6 +962,10 @@ fn main() {
         egui.set_request_repaint_callback(move |info| w.wake_at(Instant::now() + info.delay));
     }
 
+    let live = {
+        let w = waker.clone();
+        live::Live::new(!child, move || w.wake_at(Instant::now()))
+    };
     let (remote_tx, remote) = std::sync::mpsc::channel();
     let dbus = {
         let w = waker.clone();
@@ -1021,6 +1038,8 @@ fn main() {
         cfg,
         apps,
         apps_stamp: apps::dirs_stamp(),
+        apps_gen: 0,
+        live,
         trash: trash::count(),
         app_of: HashMap::new(),
         dock: Dock::new(),
@@ -1070,6 +1089,10 @@ fn main() {
             next = Some(next.map_or(t, |n| n.min(t)));
         }
         if st.windows.settled(now) {
+            st.dirty = true;
+        }
+        if st.live.take_changed() {
+            st.dock.start.live = st.live.tiles();
             st.dirty = true;
         }
         if due || std::mem::take(&mut st.windows.changed) {

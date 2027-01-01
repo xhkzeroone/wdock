@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::config::{Size, TileCfg, TileDrop};
+use w11ui::tile::{Frame, Template, Tile};
 
 /// Một ô của lưới tile, và khe giữa hai ô.
 pub const CELL: f32 = 48.0;
@@ -19,6 +20,9 @@ const GROUP_HEAD: f32 = 32.0;
 const EDGE: f32 = 56.0;
 /// Bề ngang tối đa của trang Mọi ứng dụng và kết quả tìm.
 const PANEL_W: f32 = 1040.0;
+/// Giây một frame live đứng yên, và giây trượt sang frame sau.
+const HOLD: f64 = 6.0;
+const SLIDE: f64 = 0.35;
 
 /// Tile đang được kéo.
 pub struct Drag {
@@ -87,12 +91,84 @@ struct GroupBox {
     rect: Rect,
 }
 
-/// Vẽ một tile tĩnh: tấm glass bo góc, icon ở giữa, tên app ở góc dưới trái (từ medium trở lên).
-fn paint_tile(p: &egui::Painter, look: &Look, r: Rect, a: &AppEntry, size: Size, hov: f32) {
-    let col = look.col;
-    let fill = col.fill_control.lerp_to_gamma(col.fill_control_hover, hov);
-    let stroke = col.stroke_hairline.lerp_to_gamma(col.stroke_control_hover, hov);
-    p.rect(r, CornerRadius::same(tokens::RADIUS_LG as u8), fill, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+/// Một mặt vẽ được của tile: frame, và với `peek` là nửa nào (ảnh rồi chữ).
+#[derive(Clone, Copy)]
+struct Face<'a> {
+    frame: &'a Frame,
+    text: bool,
+}
+
+/// Các mặt của `tile` ở cỡ `size`, theo thứ tự lật. Tile small không có mặt live (chỉ icon và badge).
+fn faces(tile: &Tile, size: Size) -> Vec<Face<'_>> {
+    if size == Size::Small {
+        return vec![];
+    }
+    tile.frames_for(size)
+        .flat_map(|frame| {
+            let halves: &[bool] = if frame.template == Template::Peek { &[false, true] } else { &[false] };
+            halves.iter().map(move |&text| Face { frame, text })
+        })
+        .collect()
+}
+
+/// Frame đang hiện của một tile, và frame trước nó đang trượt ra (chỉ số, tiến độ 0..1).
+#[derive(Clone, Copy)]
+struct Shown {
+    cur: usize,
+    prev: Option<(usize, f32)>,
+}
+
+/// Lật frame của tile `k` (có `n` mặt): mỗi mặt đứng [`HOLD`] giây, tile đang trỏ vào thì đứng yên.
+/// `phase` làm các tile lệch pha nhau. Trả mặt đang hiện và còn bao lâu thì cần vẽ lại.
+fn flip(flips: &mut HashMap<String, (usize, f64, bool)>, k: &str, n: usize, phase: f64, hovered: bool, now: f64, factor: f32) -> (Shown, f64) {
+    let e = flips.entry(k.to_string()).or_insert((0, now - phase, false));
+    if n <= 1 {
+        *e = (0, now, false);
+        return (Shown { cur: 0, prev: None }, f64::INFINITY);
+    }
+    if e.0 >= n {
+        *e = (0, now, false);
+    }
+    let slide = SLIDE * factor as f64;
+    let mut el = now - e.1;
+    // trỏ vào: giữ frame đang hiện (đợi trượt xong), rời ra thì đứng thêm ít nhất 1 giây
+    if hovered && el > slide && el > HOLD - 1.0 {
+        e.1 = now - (HOLD - 1.0);
+        el = HOLD - 1.0;
+    }
+    if el >= HOLD {
+        *e = ((e.0 + 1) % n, now, true);
+        el = 0.0;
+    }
+    let prev = (e.2 && el < slide).then(|| ((e.0 + n - 1) % n, (el / slide) as f32));
+    let wait = if prev.is_some() { 0.0 } else { HOLD - el };
+    (Shown { cur: e.0, prev }, wait)
+}
+
+/// Một dòng chữ cắt bằng `…` trong bề ngang `w`, góc trên trái ở `at`. Trả chiều cao dòng.
+fn text_line(p: &egui::Painter, text: &str, font: FontId, color: Color32, at: Pos2, w: f32) -> f32 {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(w.max(1.0));
+    let g = p.layout_job(job);
+    let h = g.size().y;
+    p.galley(at, g, color);
+    h
+}
+
+/// Tên app ở góc dưới trái (từ medium trở lên). Trả mép trên của dòng tên.
+fn name_label(p: &egui::Painter, look: &Look, r: Rect, name: &str, color: Color32) -> f32 {
+    let pad = tokens::SPACE_8;
+    let mut job = egui::text::LayoutJob::simple_singleline(name.to_string(), FontId::proportional(tokens::TEXT_SMALL), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(r.width() - 2.0 * pad);
+    let g = p.layout_job(job);
+    let top = r.bottom() - pad - g.size().y;
+    p.galley(pos2(r.left() + pad, top), g, color);
+    let _ = look;
+    top
+}
+
+/// Mặt tĩnh: icon ở giữa, tên (hoặc `title`) ở góc dưới trái từ medium trở lên.
+fn paint_icon_face(p: &egui::Painter, look: &Look, r: Rect, a: &AppEntry, size: Size, title: &str) {
     let isz = match size {
         Size::Small => 28.0,
         Size::Medium | Size::Wide => 44.0,
@@ -103,10 +179,150 @@ fn paint_tile(p: &egui::Painter, look: &Look, r: Rect, a: &AppEntry, size: Size,
     let tex = (isz * look.ctx.pixels_per_point()).ceil() as u32;
     paint_icon(look.ctx, p, ir, a.icon.as_deref(), &a.id, tex, look.dark);
     if size != Size::Small {
-        let mut job = egui::text::LayoutJob::simple_singleline(a.name.clone(), FontId::proportional(tokens::TEXT_SMALL), col.text_primary);
-        job.wrap = egui::text::TextWrapping::truncate_at_width(r.width() - 2.0 * tokens::SPACE_8);
-        let g = p.layout_job(job);
-        p.galley(pos2(r.left() + tokens::SPACE_8, r.bottom() - tokens::SPACE_8 - g.size().y), g, col.text_primary);
+        name_label(p, look, r, if title.is_empty() { &a.name } else { title }, look.col.text_primary);
+    }
+}
+
+/// Mặt chữ (`text`, `list`, nửa sau của `peek`, `big-text`): nội dung ở trên, tên app và icon
+/// nhỏ ở đáy để vẫn nhận ra tile của app nào. Dòng đầu chừa `badge` điểm bên phải cho badge.
+#[allow(clippy::too_many_arguments)]
+fn paint_text_face(p: &egui::Painter, look: &Look, r: Rect, a: &AppEntry, size: Size, f: &Frame, badge: f32) {
+    let col = look.col;
+    let pad = tokens::SPACE_8;
+    let name_top = name_label(p, look, Rect::from_min_max(r.min, pos2(r.right() - 20.0, r.max.y)), &a.name, col.text_secondary);
+    let ir = Rect::from_min_size(pos2(r.right() - pad - 16.0, r.bottom() - pad - 16.0), vec2(16.0, 16.0));
+    paint_icon(look.ctx, p, ir, a.icon.as_deref(), &a.id, (16.0 * look.ctx.pixels_per_point()).ceil() as u32, look.dark);
+    let bottom = name_top - tokens::SPACE_4;
+    let mut x = r.left() + pad;
+    let mut y = r.top() + pad;
+    let mut w = r.width() - 2.0 * pad;
+    if f.template == Template::BigText && !f.big.is_empty() {
+        let g = p.layout_no_wrap(f.big.clone(), FontId::proportional(40.0), col.text_primary);
+        let (bw, bh) = (g.size().x, g.size().y);
+        p.galley(pos2(x, y - 4.0), g, col.text_primary);
+        if size == Size::Wide {
+            // cỡ rộng: số to bên trái, chữ bên phải
+            x += bw + tokens::SPACE_12;
+            w -= bw + tokens::SPACE_12;
+            y += 4.0;
+        } else {
+            y += bh - 6.0;
+        }
+    }
+    let list = f.template == Template::List;
+    // bề ngang của dòng ở độ cao y: dòng nằm ngang badge thì ngắn lại
+    let width = |y: f32| if y < r.top() + tokens::SPACE_4 + 16.0 { w - badge } else { w };
+    if !f.title.is_empty() && y + 18.0 <= bottom {
+        y += text_line(p, &f.title, FontId::new(14.0, w11ui::style::bold()), col.text_primary, pos2(x, y), width(y)) + 2.0;
+    }
+    for l in &f.lines {
+        if y + 16.0 > bottom {
+            break;
+        }
+        let c = if list { col.text_primary } else { col.text_secondary };
+        y += text_line(p, l, FontId::proportional(tokens::TEXT_SMALL), c, pos2(x, y), width(y)) + if list { 4.0 } else { 1.0 };
+    }
+}
+
+/// Ảnh của frame phủ kín `r` (cắt, không méo), bo góc như tile. `false` nếu không có / không
+/// đọc được ảnh (vẽ mặt chữ thay); đang nạp thì chưa vẽ gì.
+fn paint_image(p: &egui::Painter, look: &Look, r: Rect, f: &Frame) -> bool {
+    let Some(path) = &f.image else { return false };
+    let px = (r.width().max(r.height()) * look.ctx.pixels_per_point()).ceil() as u32;
+    let hint = egui::SizeHint::Size { width: px, height: px, maintain_aspect_ratio: true };
+    let uri = format!("file://{}", path.display());
+    match look.ctx.try_load_texture(&uri, egui::TextureOptions::LINEAR, hint) {
+        Ok(egui::load::TexturePoll::Ready { texture }) => {
+            let (ta, ra) = (texture.size.x / texture.size.y.max(1.0), r.width() / r.height());
+            let uv = if ta > ra {
+                let u = ra / ta;
+                Rect::from_min_max(pos2((1.0 - u) / 2.0, 0.0), pos2((1.0 + u) / 2.0, 1.0))
+            } else {
+                let v = ta / ra;
+                Rect::from_min_max(pos2(0.0, (1.0 - v) / 2.0), pos2(1.0, (1.0 + v) / 2.0))
+            };
+            p.add(egui::epaint::RectShape::filled(r, CornerRadius::same(tokens::RADIUS_LG as u8), Color32::WHITE).with_texture(texture.id, uv));
+            true
+        }
+        Ok(egui::load::TexturePoll::Pending { .. }) => true,
+        Err(_) => false,
+    }
+}
+
+/// Dải tối dần ở đáy ảnh, cao `h`: chữ trắng trên ảnh luôn đọc được.
+fn scrim(p: &egui::Painter, r: Rect, h: f32) {
+    let top = (r.bottom() - h).max(r.top());
+    let mut m = egui::Mesh::default();
+    let (clear, dark) = (Color32::from_black_alpha(0), Color32::from_black_alpha(180));
+    m.colored_vertex(pos2(r.left(), top), clear);
+    m.colored_vertex(pos2(r.right(), top), clear);
+    m.colored_vertex(pos2(r.right(), r.bottom() - tokens::RADIUS_LG), dark);
+    m.colored_vertex(pos2(r.left(), r.bottom() - tokens::RADIUS_LG), dark);
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    p.add(m);
+    let low = Rect::from_min_max(pos2(r.left(), r.bottom() - tokens::RADIUS_LG), r.max);
+    p.rect_filled(low, CornerRadius { nw: 0, ne: 0, sw: tokens::RADIUS_LG as u8, se: tokens::RADIUS_LG as u8 }, dark);
+}
+
+/// Vẽ một mặt của tile trong `r`; `badge`: bề ngang badge ở góc trên phải (0 nếu không có).
+#[allow(clippy::too_many_arguments)]
+fn paint_face(p: &egui::Painter, look: &Look, r: Rect, a: &AppEntry, size: Size, face: Face, badge: f32) {
+    let f = face.frame;
+    match f.template {
+        Template::Icon => paint_icon_face(p, look, r, a, size, &f.title),
+        Template::Image | Template::Peek if !face.text && paint_image(p, look, r, f) => {
+            if f.template == Template::Image {
+                scrim(p, r, 48.0);
+                let text = if f.title.is_empty() { &a.name } else { &f.title };
+                name_label(p, look, r, text, Color32::WHITE);
+            }
+        }
+        _ => paint_text_face(p, look, r, a, size, f, badge),
+    }
+}
+
+/// Vẽ một tile: tấm glass bo góc (pha `accent` của tile nếu có), rồi mặt đang hiện (live) hoặc
+/// icon và tên (tĩnh), rồi badge.
+#[allow(clippy::too_many_arguments)]
+fn paint_tile(p: &egui::Painter, look: &Look, r: Rect, a: &AppEntry, size: Size, hov: f32, live: Option<&Tile>, shown: Option<Shown>) {
+    let col = look.col;
+    let fill = col.fill_control.lerp_to_gamma(col.fill_control_hover, hov);
+    let stroke = col.stroke_hairline.lerp_to_gamma(col.stroke_control_hover, hov);
+    let radius = CornerRadius::same(tokens::RADIUS_LG as u8);
+    p.rect_filled(r, radius, fill);
+    if let Some(c) = live.and_then(Tile::accent_color) {
+        p.rect_filled(r, radius, c.gamma_multiply(if look.dark { 0.20 } else { 0.14 }));
+    }
+    let fs = live.map(|t| faces(t, size)).unwrap_or_default();
+    let badge = live.and_then(|t| t.badge).map(|n| {
+        let text = if n > 99 { "99+".to_string() } else { n.to_string() };
+        let g = p.layout_no_wrap(text, FontId::new(11.0, w11ui::style::bold()), col.on_accent);
+        let w = (g.size().x + 10.0).max(16.0);
+        (g, w)
+    });
+    let bw = badge.as_ref().map_or(0.0, |(_, w)| w + tokens::SPACE_4);
+    match shown.filter(|_| !fs.is_empty()) {
+        None => paint_icon_face(p, look, r, a, size, ""),
+        Some(s) => {
+            let cp = p.with_clip_rect(r.intersect(p.clip_rect()));
+            let face = |i: usize| fs[i.min(fs.len() - 1)];
+            match s.prev {
+                Some((pi, t)) => {
+                    // frame mới trượt lên từ đáy, frame cũ trượt ra phía trên (ease-out)
+                    let e = 1.0 - (1.0 - t).powi(3);
+                    paint_face(&cp, look, r.translate(vec2(0.0, -e * r.height())), a, size, face(pi), bw);
+                    paint_face(&cp, look, r.translate(vec2(0.0, (1.0 - e) * r.height())), a, size, face(s.cur), bw);
+                }
+                None => paint_face(&cp, look, r, a, size, face(s.cur), bw),
+            }
+        }
+    }
+    p.rect_stroke(r, radius, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+    if let Some((g, w)) = badge {
+        let b = Rect::from_min_size(pos2(r.right() - tokens::SPACE_4 - w, r.top() + tokens::SPACE_4), vec2(w, 16.0));
+        p.rect_filled(b, CornerRadius::same(8), live.and_then(Tile::accent_color).unwrap_or(col.accent));
+        p.galley(b.center() - g.size() / 2.0, g, col.on_accent);
     }
 }
 
@@ -323,9 +539,21 @@ impl Start {
         }
 
         // ---- tile
-        for t in &placed {
+        let now = ctx.input(|i| i.time);
+        let factor = crate::live::anim_factor();
+        let mut wait = f64::INFINITY;
+        for (i, t) in placed.iter().enumerate() {
             let id = Id::unique(("metro-tile", &t.tile.id));
             let resp = tui.interact(t.rect, id, Sense::click_and_drag());
+            let k = crate::live::key(&t.tile.id);
+            let live = self.live.get(k).filter(|_| t.tile.live);
+            let shown = live.map(|lt| {
+                // lệch pha theo thứ tự tile (tỉ lệ vàng): hai tile gần nhau không lật cùng lúc
+                let phase = (i as f64 * 0.618_034).fract() * HOLD;
+                let (s, w) = flip(&mut self.flips, k, faces(lt, t.tile.size).len(), phase, resp.hovered(), now, factor);
+                wait = wait.min(w);
+                s
+            });
             let dragged = self.drag.as_ref().is_some_and(|d| d.id == t.tile.id);
             let hov = ctx.animate_bool_with_time(id.with("hov"), resp.hovered() && self.drag.is_none(), 0.12);
             let down = resp.is_pointer_button_down_on() && self.drag.is_none();
@@ -334,7 +562,7 @@ impl Start {
             if dragged {
                 tp.multiply_opacity(0.3);
             }
-            paint_tile(&tp, look, Rect::from_center_size(t.rect.center(), t.rect.size() * s), t.app, t.tile.size, hov);
+            paint_tile(&tp, look, Rect::from_center_size(t.rect.center(), t.rect.size() * s), t.app, t.tile.size, hov, live, shown);
             if let Some(pp) = resp.interact_pointer_pos().filter(|_| resp.drag_started()) {
                 self.drag = Some(Drag { id: t.tile.id.clone(), grab: pp - t.rect.min, size: t.tile.size });
             }
@@ -358,9 +586,21 @@ impl Start {
                         }
                     }
                 });
+                // có nội dung live (hay đang tắt): bật / tắt được
+                if live.is_some() || !t.tile.live {
+                    let key = if t.tile.live { "start.live_off" } else { "start.live_on" };
+                    if ctxmenu::item(ui, None, &t!(key), "", true).clicked() {
+                        acts.push(Action::TileLive(t.tile.id.clone(), !t.tile.live));
+                        ui.close();
+                    }
+                }
                 ctxmenu::separator(ui);
                 app_pin_items(ui, t.app, acts);
             });
+        }
+
+        if wait.is_finite() && self.drag.is_none() {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.0)));
         }
 
         // ---- kéo thả: chỗ thả là tile dưới con trỏ (đứng trước nó), cột của một nhóm (cuối
@@ -401,7 +641,8 @@ impl Start {
                 let ghost = Rect::from_min_size(pp - d.grab, t.rect.size());
                 let lp = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("metro-drag")));
                 lp.add(tokens::shadow_flyout(look.dark).as_shape(ghost, CornerRadius::same(tokens::RADIUS_LG as u8)));
-                paint_tile(&lp, look, ghost, t.app, d.size, 1.0);
+                let live = self.live.get(crate::live::key(&t.tile.id)).filter(|_| t.tile.live);
+                paint_tile(&lp, look, ghost, t.app, d.size, 1.0, live, live.map(|_| Shown { cur: self.flips.get(crate::live::key(&t.tile.id)).map_or(0, |f| f.0), prev: None }));
             }
             if ctx.input(|i| i.pointer.any_released()) {
                 if let Some(to) = target {
@@ -452,6 +693,49 @@ mod tests {
         assert_eq!(w, 16);
         // nhóm chỉ một tile medium rộng 2 ô
         assert_eq!(pack(&[Medium], 8).1, 2);
+    }
+
+    #[test]
+    fn flips_hold_slide_and_pause_on_hover() {
+        let mut m = HashMap::new();
+        // lần đầu: hiện frame 0, không trượt
+        let (s, w) = flip(&mut m, "a", 3, 0.0, false, 100.0, 1.0);
+        assert_eq!((s.cur, s.prev.is_none()), (0, true));
+        assert!((w - HOLD).abs() < 1e-9);
+        // hết HOLD: sang frame 1, frame 0 đang trượt ra
+        let (s, _) = flip(&mut m, "a", 3, 0.0, false, 106.1, 1.0);
+        assert_eq!(s.cur, 1);
+        assert_eq!(s.prev.map(|p| p.0), Some(0));
+        let (s, _) = flip(&mut m, "a", 3, 0.0, false, 106.5, 1.0);
+        assert!(s.prev.is_none());
+        // trỏ vào: đứng yên mãi
+        let (s, _) = flip(&mut m, "a", 3, 0.0, true, 200.0, 1.0);
+        assert_eq!(s.cur, 1);
+        // rời ra: còn đứng ít nhất 1 giây
+        let (s, w) = flip(&mut m, "a", 3, 0.0, false, 200.0, 1.0);
+        assert_eq!(s.cur, 1);
+        assert!(w >= 1.0 - 1e-9);
+        // tắt hiệu ứng: đổi frame ngay, không trượt
+        let (s, _) = flip(&mut m, "a", 3, 0.0, false, 201.01, 0.0);
+        assert_eq!((s.cur, s.prev.is_none()), (2, true));
+        // một frame: không lật
+        let (s, w) = flip(&mut m, "b", 1, 3.0, false, 999.0, 1.0);
+        assert_eq!(s.cur, 0);
+        assert!(w.is_infinite());
+    }
+
+    #[test]
+    fn faces_split_peek_and_skip_small() {
+        let t = Tile {
+            frames: vec![
+                Frame { template: Template::Peek, ..Default::default() },
+                Frame { template: Template::Text, sizes: vec![Wide], ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(faces(&t, Medium).iter().map(|f| f.text).collect::<Vec<_>>(), [false, true]);
+        assert_eq!(faces(&t, Wide).len(), 3);
+        assert!(faces(&t, Small).is_empty());
     }
 
     #[test]
