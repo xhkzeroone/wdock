@@ -473,7 +473,10 @@ impl Dock {
             let a = self.start.fade_in(ctx);
             // ảnh nền (hình nền desktop hay ảnh tự chọn); chưa nạp xong / không có thì nền màu
             let pic = self.start.background(ctx, cfg, dark);
-            if !pic.is_some_and(|p| crate::wallpaper::paint(ctx, &painter, screen, &p, a, dark)) {
+            let drawn = pic.as_ref().is_some_and(|p| crate::wallpaper::paint(ctx, &painter, screen, p, a, dark));
+            // bản mờ của ảnh cho tile kính mờ
+            self.start.frost = pic.filter(|_| drawn).and_then(|p| crate::wallpaper::frost(ctx, &p, screen)).map(|(t, uv)| (t, uv, screen));
+            if !drawn {
                 // có blur thì trong hơn; không thì gần đặc để chữ trên nền luôn đọc được
                 let alpha = if cfg.blur { 190 } else { 238 };
                 let fill = if dark { Color32::from_rgba_unmultiplied(32, 32, 32, alpha) } else { Color32::from_rgba_unmultiplied(243, 243, 243, alpha) };

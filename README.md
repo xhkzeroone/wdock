@@ -69,7 +69,8 @@ Fluent tiles (rules: [`w11ui/docs/design/6-tiles.md`](w11ui/docs/design/6-tiles.
   goes back. The dock stays visible and usable below the Start screen.
 - **Background**: a color (default), the desktop wallpaper (Plasma or GNOME, read again each time
   Start opens, so it follows WSlides), or a picture of your own (`start_background`,
-  `start_picture`).
+  `start_picture`). On a picture the tiles are glass over the blurred picture: frosted (Acrylic
+  style) or Liquid Glass, following the dock's style.
 - The first time, the apps pinned to the Start menu become medium tiles in one group; after
   that the tiles are their own list (`tile_groups` in the config).
 - **Live tiles**: an app (or its `--tile` command) writes

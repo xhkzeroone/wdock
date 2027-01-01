@@ -4,7 +4,10 @@
 
 use std::path::{Path, PathBuf};
 
-use egui::{pos2, Color32, Rect};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::Mutex;
+
+use egui::{pos2, Color32, Rect, TextureHandle, TextureId};
 
 /// `file:///a%20b.jpg` → `/a b.jpg`; đường dẫn thường giữ nguyên.
 fn from_uri(s: &str) -> PathBuf {
@@ -118,6 +121,66 @@ pub fn current(dark: bool) -> Option<PathBuf> {
     None
 }
 
+/// Phần `uv` của ảnh tỉ lệ `ta` (rộng / cao) phủ kín ô tỉ lệ `ra` (cắt ở giữa).
+fn cover_uv(ta: f32, ra: f32) -> Rect {
+    if ta > ra {
+        let u = ra / ta;
+        Rect::from_min_max(pos2((1.0 - u) / 2.0, 0.0), pos2((1.0 + u) / 2.0, 1.0))
+    } else {
+        let v = ta / ra;
+        Rect::from_min_max(pos2(0.0, (1.0 - v) / 2.0), pos2(1.0, (1.0 + v) / 2.0))
+    }
+}
+
+/// Bản nhỏ đã làm mờ của ảnh nền, cho tile kính mờ: tile vẽ đúng phần ảnh nằm sau nó.
+struct FrostState {
+    path: PathBuf,
+    tex: Option<TextureHandle>,
+    pending: Option<Receiver<Option<egui::ColorImage>>>,
+}
+
+static FROST: Mutex<Option<FrostState>> = Mutex::new(None);
+/// Cạnh dài của bản mờ, và độ mờ (sigma, điểm ảnh của bản nhỏ): trên màn 1920 ≈ 30 điểm như Acrylic.
+const FROST_SIDE: u32 = 320;
+const FROST_SIGMA: f32 = 5.0;
+
+fn make_frost(p: &Path) -> Option<egui::ColorImage> {
+    let img = image::ImageReader::open(p).ok()?.with_guessed_format().ok()?.decode().ok()?;
+    let small = img.thumbnail(FROST_SIDE, FROST_SIDE).to_rgba8();
+    let b = image::imageops::blur(&small, FROST_SIGMA);
+    Some(egui::ColorImage::from_rgba_unmultiplied([b.width() as usize, b.height() as usize], b.as_raw()))
+}
+
+/// Bản mờ của ảnh `p` và phần `uv` của nó nằm sau ô `screen` (như ảnh nền phủ kín). Lần đầu
+/// làm trên một luồng riêng (`None` cho tới khi xong).
+pub fn frost(ctx: &egui::Context, p: &Path, screen: Rect) -> Option<(TextureId, Rect)> {
+    let mut g = FROST.lock().ok()?;
+    if g.as_ref().is_none_or(|f| f.path != p) {
+        let (tx, rx) = channel();
+        let (path, ctx2) = (p.to_path_buf(), ctx.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send(make_frost(&path));
+            ctx2.request_repaint();
+        });
+        *g = Some(FrostState { path: p.to_path_buf(), tex: None, pending: Some(rx) });
+    }
+    let f = g.as_mut()?;
+    if let Some(rx) = &f.pending {
+        if let Ok(img) = rx.try_recv() {
+            f.tex = img.map(|i| ctx.load_texture("wdock-frost", i, egui::TextureOptions::LINEAR));
+            f.pending = None;
+        }
+    }
+    let t = f.tex.as_ref()?;
+    let [w, h] = t.resolution();
+    Some((t.id(), cover_uv(w as f32 / h.max(1) as f32, screen.width() / screen.height().max(1.0))))
+}
+
+/// Lớp phủ trên ảnh nền.
+pub fn veil(dark: bool) -> Color32 {
+    if dark { Color32::from_black_alpha(140) } else { Color32::from_white_alpha(150) }
+}
+
 pub fn uri(p: &Path) -> String {
     format!("file://{}", p.display())
 }
@@ -130,18 +193,10 @@ pub fn paint(ctx: &egui::Context, painter: &egui::Painter, r: Rect, p: &Path, al
     let Ok(egui::load::TexturePoll::Ready { texture }) = ctx.try_load_texture(&uri(p), egui::TextureOptions::LINEAR, hint) else {
         return false;
     };
-    let (ta, ra) = (texture.size.x / texture.size.y.max(1.0), r.width() / r.height().max(1.0));
-    let uv = if ta > ra {
-        let u = ra / ta;
-        Rect::from_min_max(pos2((1.0 - u) / 2.0, 0.0), pos2((1.0 + u) / 2.0, 1.0))
-    } else {
-        let v = ta / ra;
-        Rect::from_min_max(pos2(0.0, (1.0 - v) / 2.0), pos2(1.0, (1.0 + v) / 2.0))
-    };
+    let uv = cover_uv(texture.size.x / texture.size.y.max(1.0), r.width() / r.height().max(1.0));
     painter.add(egui::epaint::RectShape::filled(r, 0, Color32::WHITE.gamma_multiply(alpha)).with_texture(texture.id, uv));
     // lớp phủ: chữ text-primary / secondary của theme vẫn đọc được trên ảnh sáng lẫn tối
-    let veil = if dark { Color32::from_black_alpha(110) } else { Color32::from_white_alpha(120) };
-    painter.rect_filled(r, 0, veil.gamma_multiply(alpha));
+    painter.rect_filled(r, 0, veil(dark).gamma_multiply(alpha));
     true
 }
 

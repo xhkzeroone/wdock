@@ -297,12 +297,18 @@ fn paint_tile(p: &egui::Painter, look: &Look, r: Rect, a: &AppEntry, size: Size,
     let fill = col.fill_control.lerp_to_gamma(col.fill_control_hover, hov);
     let stroke = col.stroke_hairline.lerp_to_gamma(col.stroke_control_hover, hov);
     let radius = CornerRadius::same(tokens::RADIUS_LG as u8);
+    let glass = look.picture && look.cfg.style == Style::Glass;
     if look.picture {
-        // trên ảnh nền: lớp nền như nền phủ màu của Start screen, để tile không trong suốt
-        let base = if look.dark { Color32::from_rgba_unmultiplied(32, 32, 32, 170) } else { Color32::from_rgba_unmultiplied(243, 243, 243, 180) };
-        p.rect_filled(r, radius, base);
+        paint_backdrop(p, look, r, hov);
     }
-    p.rect_filled(r, radius, fill);
+    if glass {
+        // kính lỏng: rê chuột chỉ sáng lên nhẹ, không phủ lớp control đục
+        p.rect_filled(r, radius, col.subtle_hover.gamma_multiply(hov));
+    } else if look.picture {
+        p.rect_filled(r, radius, frost_fill(look, hov));
+    } else {
+        p.rect_filled(r, radius, fill);
+    }
     if let Some(c) = live.and_then(Tile::accent_color) {
         p.rect_filled(r, radius, c.gamma_multiply(if look.dark { 0.20 } else { 0.14 }));
     }
@@ -330,11 +336,41 @@ fn paint_tile(p: &egui::Painter, look: &Look, r: Rect, a: &AppEntry, size: Size,
             }
         }
     }
-    p.rect_stroke(r, radius, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+    if !glass {
+        p.rect_stroke(r, radius, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+    }
     if let Some((g, w)) = badge {
         let b = Rect::from_min_size(pos2(r.right() - tokens::SPACE_4 - w, r.top() + tokens::SPACE_4), vec2(w, 16.0));
         p.rect_filled(b, CornerRadius::same(8), live.and_then(Tile::accent_color).unwrap_or(col.accent));
         p.galley(b.center() - g.size() / 2.0, g, col.on_accent);
+    }
+}
+
+/// Lớp control của tile kính mờ: trong mờ (`fill-control` của theme là màu đặc, sẽ che mất
+/// ảnh mờ phía sau), sáng lên khi rê chuột.
+fn frost_fill(look: &Look, hov: f32) -> Color32 {
+    if look.dark { Color32::from_white_alpha((10.0 + 12.0 * hov) as u8) } else { Color32::from_white_alpha((70.0 + 50.0 * hov) as u8) }
+}
+
+/// Nền của một tile khi Start screen nằm trên ảnh: phần ảnh nền sau tile, đã làm mờ (kính mờ),
+/// rồi lớp màu Acrylic; kiểu Glass của dock thì lớp kính lỏng (ít màu hơn, ánh loang và viền sáng).
+fn paint_backdrop(p: &egui::Painter, look: &Look, r: Rect, hov: f32) {
+    let radius = CornerRadius::same(tokens::RADIUS_LG as u8);
+    if let Some((tex, uv, screen)) = look.frost {
+        let map = |q: Pos2| pos2(uv.min.x + (q.x - screen.min.x) / screen.width() * uv.width(), uv.min.y + (q.y - screen.min.y) / screen.height() * uv.height());
+        p.add(egui::epaint::RectShape::filled(r, radius, Color32::WHITE).with_texture(tex, Rect::from_min_max(map(r.min), map(r.max))));
+        // cùng lớp phủ như ảnh nền quanh tile: kính không sáng hơn nền sau nó
+        p.rect_filled(r, radius, crate::wallpaper::veil(look.dark));
+    }
+    if look.cfg.style == Style::Glass {
+        let pointer = look.ctx.pointer_hover_pos();
+        let tint = if look.frost.is_some() { 0.45 } else { 0.6 } + 0.08 * hov;
+        p.add(crate::glass::shape(r, tokens::RADIUS_LG, &crate::glass::Glass { dark: look.dark, tint, pointer, strength: 0.8 }));
+    } else {
+        // Acrylic: màu nền của theme phủ lên ảnh mờ; chưa có ảnh mờ thì đục hơn
+        let a = if look.frost.is_some() { 90 } else { 180 };
+        let tone = if look.dark { Color32::from_rgba_unmultiplied(32, 32, 32, a) } else { Color32::from_rgba_unmultiplied(243, 243, 243, a) };
+        p.rect_filled(r, radius, tone);
     }
 }
 
@@ -357,7 +393,7 @@ impl Start {
     pub(super) fn screen_ui(&mut self, ctx: &egui::Context, free: Rect, apps: &[AppEntry], cfg: &Config, acts: &mut Vec<Action>) -> Rect {
         let dark = ctx.global_style().visuals.dark_mode;
         let col = tokens::colors(&ctx.global_style().visuals);
-        let mut look = Look { ctx, col: &col, cfg, dark, tex_px: (40.0 * ctx.pixels_per_point()).ceil() as u32, now: crate::apps::now(), cols: COLS, picture: self.bg.as_ref().is_some_and(|(_, p)| p.is_some()) };
+        let mut look = Look { ctx, col: &col, cfg, dark, tex_px: (40.0 * ctx.pixels_per_point()).ceil() as u32, now: crate::apps::now(), cols: COLS, picture: self.bg.as_ref().is_some_and(|(_, p)| p.is_some()), frost: self.frost };
         let (q, list) = self.matches(apps);
         let fresh = Self::fresh(&look, apps);
         let renaming = self.rename.is_some();
@@ -849,10 +885,14 @@ impl Start {
             let hov = ctx.animate_bool_with_time(id.with("hov"), has && resp.hovered(), 0.12);
             let fill = col.fill_control.lerp_to_gamma(col.fill_control_hover, hov);
             if look.picture {
-                let base = if look.dark { Color32::from_rgba_unmultiplied(32, 32, 32, 170) } else { Color32::from_rgba_unmultiplied(243, 243, 243, 180) };
-                p.rect_filled(r, CornerRadius::same(tokens::RADIUS_LG as u8), base);
+                paint_backdrop(&p, look, r, hov);
             }
-            p.rect(r, CornerRadius::same(tokens::RADIUS_LG as u8), fill, Stroke::new(1.0, col.stroke_hairline), egui::StrokeKind::Inside);
+            if look.picture && look.cfg.style == Style::Glass {
+                p.rect_filled(r, CornerRadius::same(tokens::RADIUS_LG as u8), col.subtle_hover.gamma_multiply(hov));
+            } else {
+                let fill = if look.picture { frost_fill(look, hov) } else { fill };
+                p.rect(r, CornerRadius::same(tokens::RADIUS_LG as u8), fill, Stroke::new(1.0, col.stroke_hairline), egui::StrokeKind::Inside);
+            }
             let color = if has { col.text_primary } else { col.text_disabled };
             p.text(r.center(), Align2::CENTER_CENTER, c.to_string(), FontId::new(32.0, w11ui::style::bold()), color);
             if has && resp.clicked() {

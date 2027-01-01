@@ -79,6 +79,8 @@ pub struct Start {
     flips: HashMap<String, (usize, f64, bool)>,
     /// Start screen: ảnh nền đã tìm cho lần mở này (lúc mở, kiểu nền, ảnh tự chọn → ảnh).
     bg: Option<((Option<Instant>, crate::config::StartBg, String), Option<std::path::PathBuf>)>,
+    /// Start screen trên ảnh nền: bản mờ của ảnh, phần uv phủ màn hình, ô màn hình (dock đặt mỗi khung).
+    pub frost: Option<(egui::TextureId, Rect, Rect)>,
     /// Start screen, trang Ứng dụng: vị trí cuộn ngang.
     apps_scroll: f32,
     /// Start screen, trang Ứng dụng: đang thu nhỏ thành lưới chữ cái (bấm một chữ đầu nhóm).
@@ -194,6 +196,8 @@ struct Look<'a> {
     cols: usize,
     /// Start screen đang nằm trên ảnh nền: tile có thêm lớp nền để chữ trên tile đọc được.
     picture: bool,
+    /// Bản mờ của ảnh nền (xem `Start::frost`), cho tile kính mờ.
+    frost: Option<(egui::TextureId, Rect, Rect)>,
 }
 
 impl Look<'_> {
@@ -220,6 +224,7 @@ impl Start {
             live: HashMap::new(),
             flips: HashMap::new(),
             bg: None,
+            frost: None,
             apps_scroll: 0.0,
             zoom: false,
             apps_jump: None,
@@ -433,7 +438,7 @@ impl Start {
         }
         let dark = ctx.global_style().visuals.dark_mode;
         let col = tokens::colors(&ctx.global_style().visuals);
-        let look = Look { ctx, col: &col, cfg, dark, tex_px: (40.0 * ctx.pixels_per_point()).ceil() as u32, now: crate::apps::now(), cols: COLS, picture: false };
+        let look = Look { ctx, col: &col, cfg, dark, tex_px: (40.0 * ctx.pixels_per_point()).ceil() as u32, now: crate::apps::now(), cols: COLS, picture: false, frost: None };
         let (q, list) = self.matches(apps);
         let pins: Vec<&AppEntry> = cfg.start_pins().iter().filter_map(|id| apps.iter().find(|a| &a.id == id)).collect();
         let fresh = Self::fresh(&look, apps);
