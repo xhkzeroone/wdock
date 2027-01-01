@@ -114,6 +114,8 @@ set:
   bg_choose: Choose a background picture
   bg_images: Images
   bg_none: No picture chosen
+  tile_zoom: Open animation
+  tile_zoom_desc: A tile you open grows to fill the screen
   recommended: Show Recommended
   recommended_desc: Newly installed apps and recently opened files below the pinned apps
   genie: Genie minimize (macOS)

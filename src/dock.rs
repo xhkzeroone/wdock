@@ -470,7 +470,7 @@ impl Dock {
         // ---- Start screen: nền phủ cả màn hình, nằm dưới thanh (thanh vẫn thấy và bấm được)
         let metro = self.start.open && cfg.start_style == crate::config::StartStyle::Metro;
         if metro {
-            let a = self.start.fade_in(ctx);
+            let a = self.start.fade_in(ctx) * self.start.launch_out();
             // ảnh nền (hình nền desktop hay ảnh tự chọn); chưa nạp xong / không có thì nền màu
             let pic = self.start.background(ctx, cfg, dark);
             let drawn = pic.as_ref().is_some_and(|p| crate::wallpaper::paint(ctx, &painter, screen, p, a, dark));

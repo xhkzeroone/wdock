@@ -31,6 +31,53 @@ const ZOOM_CELL: f32 = 88.0;
 const HOLD: f64 = 6.0;
 const SLIDE: f64 = 0.35;
 
+/// Mở app từ tile (như Windows 8): tile phóng lên phủ Start screen (ease-out), đứng một chút,
+/// rồi cả Start screen mờ đi trong lúc cửa sổ của app hiện ra. Giây, nhân với hệ số hoạt ảnh
+/// của KDE.
+const LAUNCH_ZOOM: f32 = 0.3;
+const LAUNCH_HOLD: f32 = 0.2;
+const LAUNCH_FADE: f32 = 0.25;
+/// Cỡ icon trên tấm phủ màn hình.
+const LAUNCH_ICON: f32 = 96.0;
+
+/// Tile vừa bấm mở app.
+pub struct LaunchFx {
+    at: std::time::Instant,
+    from: Rect,
+    icon_from: f32,
+    icon: Option<String>,
+    id: String,
+    accent: Option<Color32>,
+    factor: f32,
+}
+
+impl LaunchFx {
+    /// (phóng lên 0..1 đã ease-out, độ hiện của cả Start screen 1..0, xong chưa).
+    fn phase(&self) -> (f32, f32, bool) {
+        let t = self.at.elapsed().as_secs_f32() / self.factor.max(0.01);
+        let z = (t / LAUNCH_ZOOM).min(1.0);
+        let e = 1.0 - (1.0 - z).powi(3);
+        let f = ((t - LAUNCH_ZOOM - LAUNCH_HOLD) / LAUNCH_FADE).clamp(0.0, 1.0);
+        let out = 1.0 - f * f * (3.0 - 2.0 * f);
+        (e, out, t >= LAUNCH_ZOOM + LAUNCH_HOLD + LAUNCH_FADE)
+    }
+}
+
+/// Tấm của tile đang mở: từ ô của tile tới `to` (cả Start screen), bo góc bớt dần, icon ở giữa
+/// lớn dần; màu cửa sổ (có sắc màu nhấn của tile live nếu có).
+fn paint_launch(p: &egui::Painter, look: &Look, l: &LaunchFx, to: Rect, e: f32) {
+    let r = Rect::from_min_max(l.from.min.lerp(to.min, e), l.from.max.lerp(to.max, e));
+    let radius = CornerRadius::same((tokens::RADIUS_LG * (1.0 - e)).round() as u8);
+    p.rect_filled(r, radius, look.col.surface_window);
+    if let Some(c) = l.accent {
+        p.rect_filled(r, radius, c.gamma_multiply(if look.dark { 0.20 } else { 0.14 }));
+    }
+    let isz = l.icon_from + (LAUNCH_ICON - l.icon_from) * e;
+    let ir = Rect::from_center_size(r.center(), vec2(isz, isz));
+    let tex = (LAUNCH_ICON * look.ctx.pixels_per_point()).ceil() as u32;
+    paint_icon(look.ctx, p, ir, l.icon.as_deref(), &l.id, tex, look.dark);
+}
+
 /// Tile đang được kéo.
 pub struct Drag {
     id: String,
@@ -421,11 +468,27 @@ impl Start {
         let fade = self.fade_in(ctx);
         let mut close = false;
         let mut go = None;
+        // đang mở app từ một tile: chỉ còn hoạt ảnh, không nhận thao tác nào nữa
+        let launching = self.launch.as_ref().map(LaunchFx::phase);
+        if let Some((_, _, done)) = launching {
+            if done {
+                self.launch = None;
+                self.open = false;
+                self.drag = None;
+                return free;
+            }
+            ctx.request_repaint();
+        }
+        let (zoom_e, out) = launching.map_or((0.0, 1.0), |(e, o, _)| (e, o));
+        let acts_before = acts.len();
 
         let area = egui::Area::new(Id::unique("start-screen")).order(egui::Order::Foreground).fixed_pos(free.min).show(ctx, |ui| {
             ui.set_clip_rect(free);
             ui.allocate_exact_size(free.size(), Sense::hover());
-            ui.multiply_opacity(fade);
+            ui.multiply_opacity(fade * out);
+            let splash = ui.painter().clone();
+            // các tile khác mờ đi khi tile được bấm phóng lên
+            ui.multiply_opacity(1.0 - zoom_e);
             // mở: trượt lên nhẹ và hiện dần
             let inner = free.translate(vec2(0.0, (1.0 - fade) * 24.0));
             let p = ui.painter().clone();
@@ -476,7 +539,15 @@ impl Start {
                     go = Some(Page::All);
                 }
             }
+            if let Some(l) = &self.launch {
+                let e = self.launch.as_ref().map_or(0.0, |l| l.phase().0);
+                paint_launch(&splash, &look, l, free, e);
+            }
         });
+        if launching.is_some() {
+            acts.truncate(acts_before);
+            return area.response.rect;
+        }
         // Esc: bỏ đổi tên nhóm, đóng menu nguồn, xoá chữ tìm, về trang tile, rồi mới đóng
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             if renaming {
@@ -496,11 +567,30 @@ impl Start {
         if let Some(p) = go {
             self.go(p);
         }
-        if close {
+        if close && self.launch.is_none() {
             self.open = false;
             self.drag = None;
         }
         area.response.rect
+    }
+
+    /// Độ hiện của Start screen (nền của nó do dock vẽ): mờ dần ở cuối hoạt ảnh mở app.
+    pub fn launch_out(&self) -> f32 {
+        self.launch.as_ref().map_or(1.0, |l| l.phase().1)
+    }
+
+    /// Hoạt ảnh mở app từ tile ở ô `r` (không có khi tắt trong cài đặt, hay KDE tắt hoạt ảnh).
+    fn launch_fx(on: bool, r: Rect, size: Size, a: &AppEntry, accent: Option<Color32>) -> Option<LaunchFx> {
+        let factor = crate::live::anim_factor();
+        if !on || factor <= 0.0 {
+            return None;
+        }
+        let icon_from = match size {
+            Size::Small => 28.0,
+            Size::Medium | Size::Wide => 44.0,
+            Size::Large => 72.0,
+        } * r.width().min(r.height()) / span(size.cells().1.min(size.cells().0));
+        Some(LaunchFx { at: std::time::Instant::now(), from: r, icon_from, icon: a.icon.clone(), id: a.id.clone(), accent, factor })
     }
 
     /// Các nhóm tile trong `body`, cuộn ngang (cắt theo bề ngang của `inner`). Trả đã mở app.
@@ -621,6 +711,7 @@ impl Start {
         let now = ctx.input(|i| i.time);
         let factor = crate::live::anim_factor();
         let mut wait = f64::INFINITY;
+        let mut launch = None;
         for (i, t) in placed.iter().enumerate() {
             let id = Id::unique(("metro-tile", &t.tile.id));
             let resp = tui.interact(t.rect, id, Sense::click_and_drag());
@@ -648,6 +739,7 @@ impl Start {
             if resp.clicked() {
                 acts.push(Action::Open(t.app.id.clone()));
                 close = true;
+                launch = Self::launch_fx(look.cfg.tile_zoom, t.rect, t.tile.size, t.app, live.and_then(Tile::accent_color));
             }
             let resp = if self.drag.is_none() { resp.on_hover_text_at_pointer(&t.app.name) } else { resp };
             resp.context_menu(|ui| {
@@ -655,6 +747,7 @@ impl Start {
                 if ctxmenu::item(ui, Some(Icon::Open), &t!("dock.open"), "", true).clicked() {
                     acts.push(Action::Open(t.app.id.clone()));
                     close = true;
+                    launch = Self::launch_fx(look.cfg.tile_zoom, t.rect, t.tile.size, t.app, live.and_then(Tile::accent_color));
                     ui.close();
                 }
                 ctxmenu::submenu(ui, None, &t!("start.resize"), |ui| {
@@ -678,6 +771,10 @@ impl Start {
             });
         }
 
+        if launch.is_some() {
+            self.launch = launch;
+            self.drag = None;
+        }
         if wait.is_finite() && self.drag.is_none() {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.0)));
         }
@@ -991,6 +1088,33 @@ mod tests {
         let (s, w) = flip(&mut m, "b", 1, 3.0, false, 999.0, 1.0);
         assert_eq!(s.cur, 0);
         assert!(w.is_infinite());
+    }
+
+    #[test]
+    fn launch_zooms_holds_then_fades() {
+        let at = |secs: f32, factor: f32| LaunchFx {
+            at: std::time::Instant::now() - std::time::Duration::from_secs_f32(secs),
+            from: Rect::from_min_size(pos2(0.0, 0.0), vec2(104.0, 104.0)),
+            icon_from: 44.0,
+            icon: None,
+            id: "a".into(),
+            accent: None,
+            factor,
+        }
+        .phase();
+        // đầu: chưa phóng, còn hiện
+        let (e, o, done) = at(0.0, 1.0);
+        assert!(e < 0.05 && o == 1.0 && !done);
+        // phóng xong, đang đứng: phủ kín, chưa mờ
+        let (e, o, done) = at(LAUNCH_ZOOM + LAUNCH_HOLD / 2.0, 1.0);
+        assert!(e > 0.999 && o == 1.0 && !done);
+        // giữa lúc mờ
+        let (_, o, done) = at(LAUNCH_ZOOM + LAUNCH_HOLD + LAUNCH_FADE / 2.0, 1.0);
+        assert!(o > 0.3 && o < 0.7 && !done);
+        // hết giờ
+        assert!(at(LAUNCH_ZOOM + LAUNCH_HOLD + LAUNCH_FADE + 0.01, 1.0).2);
+        // KDE chạy hoạt ảnh nhanh gấp đôi: xong sớm gấp đôi
+        assert!(at((LAUNCH_ZOOM + LAUNCH_HOLD + LAUNCH_FADE) / 2.0 + 0.01, 0.5).2);
     }
 
     #[test]

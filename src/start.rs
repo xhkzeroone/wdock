@@ -87,6 +87,8 @@ pub struct Start {
     zoom: bool,
     /// Start screen, trang Ứng dụng: nhóm cần cuộn tới (chọn trong lưới chữ cái).
     apps_jump: Option<char>,
+    /// Start screen: tile vừa bấm đang phóng lên phủ màn hình trước khi Start screen tắt.
+    launch: Option<metro::LaunchFx>,
 }
 
 #[path = "metro.rs"]
@@ -228,11 +230,13 @@ impl Start {
             apps_scroll: 0.0,
             zoom: false,
             apps_jump: None,
+            launch: None,
         }
     }
 
     pub fn toggle(&mut self) {
         self.open = !self.open;
+        self.launch = None;
         if self.open {
             self.query.clear();
             // WDOCK_QUERY: điền sẵn ô tìm kiếm (để thử hiển thị chữ)

@@ -317,6 +317,9 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                             }
                         });
                     }
+                    c.row(ui, &t!("set.tile_zoom"), Some(&t!("set.tile_zoom_desc")), |ui| {
+                        toggle(ui, &mut cfg.tile_zoom);
+                    });
                 }
                 c.row(ui, &t!("set.recommended"), Some(&t!("set.recommended_desc")), |ui| {
                     toggle(ui, &mut cfg.recommended);

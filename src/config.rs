@@ -23,6 +23,8 @@ pub struct Config {
     pub start_background: StartBg,
     /// Ảnh nền của Start screen khi `start_background` là `Picture` (đường dẫn tuyệt đối).
     pub start_picture: String,
+    /// Start screen: mở app từ tile thì tile phóng lên phủ màn hình rồi mờ đi (như Windows 8).
+    pub tile_zoom: bool,
     /// Hiện mục Đề xuất (app mới cài, file mở gần đây) ở trang đầu của menu Start; tắt thì phần
     /// app ghim chiếm hết chỗ.
     pub recommended: bool,
@@ -162,6 +164,7 @@ impl Default for Config {
             tile_groups: None,
             start_background: StartBg::Color,
             start_picture: String::new(),
+            tile_zoom: false,
             recommended: true,
             icon_size: 40.0,
             magnify: 1.6,
