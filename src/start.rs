@@ -53,6 +53,9 @@ enum Sect {
     Results,
 }
 
+/// Giây trượt xuống và mờ đi khi đóng Start.
+const CLOSE_S: f32 = 0.15;
+
 pub struct Start {
     pub open: bool,
     query: String,
@@ -89,6 +92,8 @@ pub struct Start {
     apps_jump: Option<char>,
     /// Start screen: tile vừa bấm đang phóng lên phủ màn hình trước khi Start screen tắt.
     launch: Option<metro::LaunchFx>,
+    /// Đang đóng (lúc bắt đầu, hệ số hoạt ảnh của KDE): trượt xuống và mờ đi rồi mới tắt.
+    closing: Option<(Instant, f32)>,
 }
 
 #[path = "metro.rs"]
@@ -231,10 +236,18 @@ impl Start {
             zoom: false,
             apps_jump: None,
             launch: None,
+            closing: None,
         }
     }
 
-    pub fn toggle(&mut self) {
+    /// Nút Start / phím Meta: mở, hay đóng (có hoạt ảnh). Bấm lúc đang đóng thì mở lại.
+    pub fn toggle(&mut self, cfg: &Config) {
+        if self.open && self.closing.take().is_some() {
+            return;
+        }
+        if self.open && self.launch.is_none() {
+            return self.close(cfg);
+        }
         self.open = !self.open;
         self.launch = None;
         if self.open {
@@ -386,13 +399,58 @@ impl Start {
         }
     }
 
-    /// Độ hiện của Start screen lúc vừa mở (0..1), cho nền phủ màn hình mà dock vẽ.
+    /// Đóng Start: menu và Start screen trượt xuống, mờ đi trong `CLOSE_S` giây; Start screen
+    /// với Turnstile thì các tile lật ra như lúc mở app. KDE tắt hoạt ảnh thì tắt ngay.
+    pub fn close(&mut self, cfg: &Config) {
+        if !self.open || self.closing.is_some() || self.launch.is_some() {
+            return;
+        }
+        let factor = crate::live::anim_factor();
+        if factor <= 0.0 {
+            self.open = false;
+            self.drag = None;
+            return;
+        }
+        self.power_menu = false;
+        self.drag = None;
+        let metro = cfg.start_style == StartStyle::Metro;
+        if metro && cfg.tile_anim == crate::config::TileAnim::Turnstile && self.page == Page::Home && self.query.is_empty() {
+            self.launch = Some(metro::LaunchFx::close(factor));
+            return;
+        }
+        self.closing = Some((Instant::now(), factor));
+    }
+
+    /// Đang mở ra hay đang đóng lại (nền mờ phía sau chưa nên bật: nó không mờ dần theo được).
+    pub fn moving(&self) -> bool {
+        self.closing.is_some() || self.opened_at.is_some_and(|t| t.elapsed().as_secs_f32() < 0.18)
+    }
+
+    /// Đang đóng: hết giờ thì tắt hẳn (trả `true`: không vẽ nữa), chưa thì vẽ lại khung sau.
+    fn closing_done(&mut self, ctx: &egui::Context) -> bool {
+        let Some((at, f)) = self.closing else { return false };
+        if at.elapsed().as_secs_f32() >= CLOSE_S * f {
+            self.closing = None;
+            self.open = false;
+            return true;
+        }
+        ctx.request_repaint();
+        false
+    }
+
+    /// Độ hiện của Start lúc vừa mở (0..1) và lúc đang đóng (1..0); cho cả nền phủ màn hình
+    /// mà dock vẽ.
     pub fn fade_in(&self, ctx: &egui::Context) -> f32 {
         let t = self.opened_at.map_or(1.0, |at| (at.elapsed().as_secs_f32() / 0.18).min(1.0));
         if t < 1.0 {
             ctx.request_repaint();
         }
-        1.0 - (1.0 - t).powi(3)
+        let open = 1.0 - (1.0 - t).powi(3);
+        let close = self.closing.map_or(1.0, |(at, f)| {
+            let u = (at.elapsed().as_secs_f32() / (CLOSE_S * f)).min(1.0);
+            1.0 - u * u
+        });
+        open.min(close)
     }
 
     /// App khớp chuỗi tìm (hoặc mọi app), xếp theo điểm rồi theo tên đã bỏ dấu.
@@ -437,9 +495,19 @@ impl Start {
     /// hình trừ dải của dock). Trả về ô của Start.
     #[allow(clippy::too_many_arguments)]
     pub fn ui(&mut self, ctx: &egui::Context, anchor: Pos2, free: Rect, screen: Rect, apps: &[AppEntry], cfg: &Config, acts: &mut Vec<Action>) -> Rect {
-        if cfg.start_style == StartStyle::Metro {
-            return self.screen_ui(ctx, free, apps, cfg, acts);
+        if self.closing_done(ctx) {
+            return Rect::NOTHING;
         }
+        let acts_before = acts.len();
+        if cfg.start_style == StartStyle::Metro {
+            let r = self.screen_ui(ctx, free, apps, cfg, acts);
+            if self.closing.is_some() {
+                // đang đóng: không làm gì theo cú bấm nữa
+                acts.truncate(acts_before);
+            }
+            return r;
+        }
+        let fade = self.fade_in(ctx);
         let dark = ctx.global_style().visuals.dark_mode;
         let col = tokens::colors(&ctx.global_style().visuals);
         let look = Look { ctx, col: &col, cfg, dark, tex_px: (40.0 * ctx.pixels_per_point()).ceil() as u32, now: crate::apps::now(), cols: COLS, picture: false, frost: None };
@@ -452,9 +520,11 @@ impl Start {
         let area = egui::Area::new(Id::unique("start"))
             .order(egui::Order::Foreground)
             .pivot(Align2::LEFT_BOTTOM)
-            .fixed_pos(anchor)
-            .constrain_to(screen.shrink(8.0))
+            // mở: trượt lên và hiện dần; đóng: ngược lại
+            .fixed_pos(anchor + vec2(0.0, (1.0 - fade) * 16.0))
+            .constrain_to(screen.shrink(8.0).translate(vec2(0.0, (1.0 - fade) * 16.0)))
             .show(ctx, |ui| {
+                ui.multiply_opacity(fade);
                 let radius = CornerRadius::same(12);
                 let fill = if dark { Color32::from_rgba_unmultiplied(36, 36, 36, 246) } else { Color32::from_rgba_unmultiplied(242, 242, 242, 248) };
                 let glass = cfg.style == Style::Glass;
@@ -561,8 +631,10 @@ impl Start {
         if let Some(p) = go {
             self.go(p);
         }
-        if close {
-            self.open = false;
+        if self.closing.is_some() {
+            acts.truncate(acts_before);
+        } else if close {
+            self.close(cfg);
         }
         area.response.rect
     }

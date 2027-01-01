@@ -539,10 +539,10 @@ impl Dock {
         start::paint_start(ctx, &painter, sir, tex_px, spressed);
         if sresp.clicked() {
             self.menu = None;
-            self.start.toggle();
+            self.start.toggle(cfg);
         } else if sresp.secondary_clicked() {
             // chuột phải lên nút Start: menu của dock (cài đặt…)
-            self.start.open = false;
+            self.start.close(cfg);
             self.preview = None;
             self.menu = Some(Menu::Dock(start_cell.center_top()));
             self.menu_opened = Some(now);
@@ -768,14 +768,14 @@ impl Dock {
             let was_open = self.start.just_opened();
             let free = Rect::from_min_max(screen.min, pos2(screen.right(), bar.top() - 8.0));
             let rect = self.start.ui(ctx, pos2(start_cell.left() - m.pad, bar.top() - 10.0), free, screen, apps, cfg, &mut out.actions);
-            if cfg.blur && !metro {
+            if cfg.blur && !metro && !self.start.moving() {
                 out.blur.push((rect, 12.0));
             }
             let outside = ctx.input(|i| i.pointer.any_pressed())
                 && pointer.is_some_and(|p| !rect.contains(p) && !start_cell.contains(p))
                 && !egui::Popup::is_any_open(ctx);
             if outside && !was_open {
-                self.start.open = false;
+                self.start.close(cfg);
             }
             if !self.start.open {
                 ctx.request_repaint();

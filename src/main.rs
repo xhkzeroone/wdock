@@ -1055,7 +1055,7 @@ fn main() {
     st.placement = st.cfg.output.clone();
     // WDOCK_OPEN=start|settings: mở sẵn menu Start / bảng cài đặt (để thử, chụp màn hình)
     match std::env::var("WDOCK_OPEN").as_deref() {
-        Ok("start") => st.dock.start.toggle(),
+        Ok("start") => st.dock.start.toggle(&st.cfg),
         Ok("settings") => st.dock.open_settings(),
         _ => {}
     }
@@ -1080,7 +1080,7 @@ fn main() {
         }
         while let Ok(r) = st.remote.try_recv() {
             match r {
-                Remote::ToggleStart => st.dock.start.toggle(),
+                Remote::ToggleStart => st.dock.start.toggle(&st.cfg),
             }
             st.dirty = true;
         }

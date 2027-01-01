@@ -65,6 +65,11 @@ pub struct LaunchFx {
 }
 
 impl LaunchFx {
+    /// Đóng Start screen bằng Turnstile: các tile lật ra như lúc mở app, không tile nào đợi sau.
+    pub(super) fn close(factor: f32) -> LaunchFx {
+        LaunchFx { kind: TileAnim::Turnstile, tile: String::new(), at: std::time::Instant::now(), from: Rect::NOTHING, icon_from: 0.0, icon: None, id: String::new(), accent: None, factor }
+    }
+
     /// Giây đã chạy, quy về tốc độ hoạt ảnh bình thường.
     fn t(&self) -> f32 {
         self.at.elapsed().as_secs_f32() / self.factor.max(0.01)
@@ -695,9 +700,8 @@ impl Start {
         if let Some(p) = go {
             self.go(p);
         }
-        if close && self.launch.is_none() {
-            self.open = false;
-            self.drag = None;
+        if close && self.launch.is_none() && self.closing.is_none() {
+            self.close(cfg);
         }
         area.response.rect
     }
