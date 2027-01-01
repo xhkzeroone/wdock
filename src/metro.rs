@@ -359,13 +359,20 @@ fn paint_backdrop(p: &egui::Painter, look: &Look, r: Rect, hov: f32) {
     if let Some((tex, uv, screen)) = look.frost {
         let map = |q: Pos2| pos2(uv.min.x + (q.x - screen.min.x) / screen.width() * uv.width(), uv.min.y + (q.y - screen.min.y) / screen.height() * uv.height());
         p.add(egui::epaint::RectShape::filled(r, radius, Color32::WHITE).with_texture(tex, Rect::from_min_max(map(r.min), map(r.max))));
-        // cùng lớp phủ như ảnh nền quanh tile: kính không sáng hơn nền sau nó
-        p.rect_filled(r, radius, crate::wallpaper::veil(look.dark));
+        // Acrylic: cùng lớp phủ như ảnh nền quanh tile. Kính lỏng tối: phủ nhẹ hơn, kính sáng hơn nền
+        // sau nó một chút (hai lớp tối chồng nhau làm tile tối quá)
+        let glass_dark = look.cfg.style == Style::Glass && look.dark;
+        let veil = if glass_dark { Color32::from_black_alpha(95) } else { crate::wallpaper::veil(look.dark) };
+        p.rect_filled(r, radius, veil);
     }
     if look.cfg.style == Style::Glass {
         let pointer = look.ctx.pointer_hover_pos();
-        let tint = if look.frost.is_some() { 0.45 } else { 0.6 } + 0.08 * hov;
-        p.add(crate::glass::shape(r, tokens::RADIUS_LG, &crate::glass::Glass { dark: look.dark, tint, pointer, strength: 0.8 }));
+        let tint = match (look.frost.is_some(), look.dark) {
+            (true, true) => 0.32,
+            (true, false) => 0.45,
+            (false, _) => 0.6,
+        } + 0.08 * hov;
+        p.add(crate::glass::shape(r, tokens::RADIUS_LG, &crate::glass::Glass { dark: look.dark, tint, pointer, strength: 1.0 }));
     } else {
         // Acrylic: màu nền của theme phủ lên ảnh mờ; chưa có ảnh mờ thì đục hơn
         let a = if look.frost.is_some() { 90 } else { 180 };
