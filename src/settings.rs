@@ -378,6 +378,9 @@ pub fn panel(ui: &mut Ui, cfg: &mut Config) -> bool {
                 c.row(ui, &t!("set.recommended"), Some(&t!("set.recommended_desc")), |ui| {
                     toggle(ui, &mut cfg.recommended);
                 });
+                c.row(ui, &t!("set.pin_new"), Some(&t!("set.pin_new_desc")), |ui| {
+                    toggle(ui, &mut cfg.pin_new_apps);
+                });
             });
 
             section(ui, tab == Tab::Behavior, |ui, c| {

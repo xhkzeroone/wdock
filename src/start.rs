@@ -86,7 +86,8 @@ pub struct Start {
     pub frost: Option<(egui::TextureId, Rect, Rect)>,
     /// Start screen, trang Ứng dụng: vị trí cuộn ngang.
     apps_scroll: f32,
-    /// Start screen, trang Ứng dụng: đang thu nhỏ thành lưới chữ cái (bấm một chữ đầu nhóm).
+    /// Trang Ứng dụng (Start screen) / Mọi ứng dụng (menu Start): đang thu nhỏ thành lưới chữ
+    /// cái (Start screen: bấm một chữ đầu nhóm; menu Start: bấm thanh chữ cái).
     zoom: bool,
     /// Start screen, trang Ứng dụng: nhóm cần cuộn tới (chọn trong lưới chữ cái).
     apps_jump: Option<char>,
@@ -317,6 +318,14 @@ impl Start {
         let grid_rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width() - strip_w, ui.available_height()));
         let strip = Rect::from_min_max(pos2(grid_rect.right() + 4.0, grid_rect.top()), pos2(grid_rect.right() + strip_w, grid_rect.bottom()));
         let (clicked, hovered) = alphabet(ui, strip, list, col);
+        // bấm thanh chữ cái: lưới chữ to bằng cả vùng app, chữ dễ chọn (như Windows)
+        if clicked {
+            self.zoom = !self.zoom;
+        }
+        if self.zoom {
+            self.all_letters(ui, look, grid_rect, list);
+            return (false, back);
+        }
         if hovered.is_none() {
             self.hover_letter = None;
         }
@@ -326,9 +335,6 @@ impl Start {
             if self.jump.as_ref().is_none_or(|(j, _, _)| *j != id) {
                 self.jump = Some((id, Instant::now(), true));
             }
-        }
-        if let Some((id, _)) = clicked {
-            self.jump = Some((id, Instant::now(), true));
         }
         let all: Vec<&AppEntry> = list.iter().map(|(_, a)| *a).collect();
         let mut grid_ui = ui.new_child(egui::UiBuilder::new().max_rect(grid_rect).layout(egui::Layout::top_down(egui::Align::Min)));
@@ -397,7 +403,54 @@ impl Start {
         close
     }
 
+    /// Lưới chữ cái của trang Mọi ứng dụng, phủ cả vùng app `area`: 27 ô (# A–Z) to nhất vừa
+    /// vùng đó. Bấm chữ có app: về danh sách, nhảy tới app đầu của chữ; bấm chỗ trống: về danh
+    /// sách.
+    fn all_letters(&mut self, ui: &mut egui::Ui, look: &Look, area: Rect, list: &[(u8, &AppEntry)]) {
+        let (ctx, col) = (look.ctx, look.col);
+        let letters: Vec<char> = std::iter::once('#').chain('A'..='Z').collect();
+        let gap = tokens::SPACE_4;
+        // số cột cho ô vuông to nhất
+        let (cols, cell) = (3..=9)
+            .map(|c: usize| {
+                let rows = letters.len().div_ceil(c) as f32;
+                (c, ((area.width() + gap) / c as f32).min((area.height() + gap) / rows) - gap)
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap_or((5, 48.0));
+        let cell = cell.min(120.0);
+        let rows = letters.len().div_ceil(cols);
+        let size = vec2(cols as f32 * (cell + gap) - gap, rows as f32 * (cell + gap) - gap);
+        let at = pos2(area.center().x - size.x / 2.0, area.top() + ((area.height() - size.y) / 2.0).max(0.0));
+        let shown = ctx.animate_bool_with_time(Id::unique("start-letters-shown"), true, 0.12);
+        let p = ui.painter().clone();
+        let mut pick = None;
+        for (i, &c) in letters.iter().enumerate() {
+            let r = Rect::from_min_size(at + vec2((i % cols) as f32 * (cell + gap), (i / cols) as f32 * (cell + gap)), vec2(cell, cell));
+            let first = list.iter().find(|(_, a)| letter(&a.name) == c).map(|(_, a)| a.id.clone());
+            let id = Id::unique(("start-letters", c));
+            let resp = ui.interact(r, id, if first.is_some() { Sense::click() } else { Sense::hover() });
+            let hov = ctx.animate_bool_with_time(id.with("hov"), first.is_some() && resp.hovered(), 0.1);
+            if hov > 0.0 {
+                let fill = if resp.is_pointer_button_down_on() { col.subtle_pressed } else { col.subtle_hover };
+                p.rect_filled(r, CornerRadius::same(tokens::RADIUS_LG as u8), fill.gamma_multiply(hov * shown));
+            }
+            let color = if first.is_some() { col.text_primary.lerp_to_gamma(col.accent, hov) } else { col.text_disabled };
+            p.text(r.center(), Align2::CENTER_CENTER, c, FontId::new((cell * 0.4).clamp(16.0, 32.0), w11ui::style::bold()), color.gamma_multiply(shown));
+            if resp.clicked() {
+                pick = first;
+            }
+        }
+        if let Some(id) = pick {
+            self.jump = Some((id, Instant::now(), true));
+            self.zoom = false;
+        } else if ctx.input(|i| i.pointer.any_click()) && ctx.pointer_hover_pos().is_some_and(|pp| area.contains(pp) && !Rect::from_min_size(at, size).contains(pp)) {
+            self.zoom = false;
+        }
+    }
+
     fn go(&mut self, page: Page) {
+        self.zoom = false;
         if self.page != page {
             self.page_at = Some((Instant::now(), if page == Page::All { 1.0 } else { -1.0 }));
             self.page = page;
@@ -633,6 +686,8 @@ impl Start {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             if self.power_menu {
                 self.power_menu = false;
+            } else if self.zoom && self.page == Page::All {
+                self.zoom = false;
             } else {
                 close = true;
             }
@@ -928,16 +983,16 @@ pub fn paint_start(ctx: &egui::Context, p: &egui::Painter, r: Rect, tex_px: u32,
 /// chữ vừa bấm.
 /// Trả (chữ vừa bấm, chữ đang trỏ): mỗi cái kèm app đầu tiên của nó. Trỏ vào chữ không có app
 /// thì lấy app đầu tiên của nhóm sau nó (rê dọc thanh thì lưới chạy theo liền mạch).
-fn alphabet(ui: &mut egui::Ui, strip: Rect, list: &[(u8, &AppEntry)], col: &tokens::Colors) -> (Option<(String, char)>, Option<(String, char)>) {
+fn alphabet(ui: &mut egui::Ui, strip: Rect, list: &[(u8, &AppEntry)], col: &tokens::Colors) -> (bool, Option<(String, char)>) {
     let letters: Vec<char> = std::iter::once('#').chain('A'..='Z').collect();
     let h = strip.height() / letters.len() as f32;
-    let mut out = None;
+    let mut out = false;
     let mut hovered = None;
     let pointer = ui.ctx().pointer_hover_pos().filter(|p| strip.expand2(vec2(6.0, 0.0)).contains(*p));
     for (i, &c) in letters.iter().enumerate() {
         let r = Rect::from_min_size(pos2(strip.left(), strip.top() + i as f32 * h), vec2(strip.width(), h));
         let first = list.iter().find(|(_, a)| letter(&a.name) == c).map(|(_, a)| a.id.clone());
-        let resp = ui.interact(r, Id::unique(("start-letter", c)), if first.is_some() { Sense::click() } else { Sense::hover() });
+        let resp = ui.interact(r, Id::unique(("start-letter", c)), Sense::click());
         let on = first.is_some();
         // kính lúp: chữ gần con trỏ to dần (chuông Gauss), mượt theo thời gian
         let near = pointer.map_or(0.0, |p| {
@@ -962,11 +1017,7 @@ fn alphabet(ui: &mut egui::Ui, strip: Rect, list: &[(u8, &AppEntry)], col: &toke
             let target = first.clone().or_else(|| list.iter().find(|(_, a)| letter(&a.name) > c).map(|(_, a)| a.id.clone()));
             hovered = target.map(|id| (id, c));
         }
-        if resp.clicked() {
-            if let Some(id) = first {
-                out = Some((id, c));
-            }
-        }
+        out |= resp.clicked();
     }
     (out, hovered)
 }

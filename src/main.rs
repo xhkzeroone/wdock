@@ -557,6 +557,12 @@ impl State {
         if stamp != self.apps_stamp {
             self.apps_stamp = stamp;
             self.apps = Apps::load();
+            if self.cfg.pin_new_apps && !self.apps.just_added.is_empty() {
+                for id in std::mem::take(&mut self.apps.just_added) {
+                    self.cfg.pin_start(&id);
+                }
+                self.save_cfg();
+            }
             self.apps_gen += 1;
             self.app_of.clear();
             self.dirty = true;
@@ -918,6 +924,13 @@ fn main() {
     let forced = args.iter().position(|a| a == "--output").and_then(|i| args.get(i + 1)).cloned();
     let apps = Apps::load();
     let mut cfg = Config::load(|id| apps.get(id).is_some());
+    // cài trong lúc dock không chạy: ghim lúc mở
+    if cfg.pin_new_apps && !apps.just_added.is_empty() {
+        for id in &apps.just_added {
+            cfg.pin_start(id);
+        }
+        cfg.save();
+    }
     let screens = probe_outputs(&conn, &globals);
     cfg.screens = screens.iter().map(|s| (s.name.clone(), s.desc.clone())).collect();
     // màn hình của dock này: --output, hoặc theo cấu hình ("all": dock chính ở màn hình đầu)

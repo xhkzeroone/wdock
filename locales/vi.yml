@@ -35,6 +35,7 @@ start:
   apps: Ứng dụng
   back: Quay lại
   new_apps: Mới cài đặt
+  new_badge: Mới
   new_app: Mới cài đặt
   a_z: A–Z
   pin: Ghim vào Start
@@ -125,6 +126,8 @@ set:
   anim_turnstile: Turnstile
   recommended: Hiện mục Đề xuất
   recommended_desc: App mới cài và file mở gần đây, dưới các app đã ghim
+  pin_new: Tự ghim app mới cài vào Start
+  pin_new_desc: App vừa cài tự hiện trên Start, có dấu Mới cho tới khi bạn mở nó
   genie: Thu nhỏ kiểu Genie (macOS)
   genie_desc: "Cửa sổ uốn cong rồi hút vào icon trên dock; tắt thì dùng Squash của KDE"
   genie_ms: Thời lượng Genie

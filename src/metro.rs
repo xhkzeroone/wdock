@@ -522,6 +522,16 @@ fn paint_tile(p: &egui::Painter, look: &Look, r: Rect, a: &AppEntry, size: Size,
         let b = Rect::from_min_size(pos2(r.right() - tokens::SPACE_4 - w, r.top() + tokens::SPACE_4), vec2(w, 16.0));
         p.rect_filled(b, CornerRadius::same(8), live.and_then(Tile::accent_color).unwrap_or(col.accent));
         p.galley(b.center() - g.size() / 2.0, g, col.on_accent);
+    } else if look.is_new(a) {
+        // app mới cài, chưa mở lần nào: nhãn "Mới" ở góc trên phải (tile nhỏ: chấm), như số đếm
+        if size == Size::Small {
+            p.circle(pos2(r.right() - 8.0, r.top() + 8.0), 4.0, col.accent, Stroke::new(1.5, col.surface_window));
+        } else {
+            let g = p.layout_no_wrap(t!("start.new_badge").to_string(), FontId::new(11.0, w11ui::style::bold()), col.on_accent);
+            let b = Rect::from_min_size(pos2(r.right() - tokens::SPACE_4 - g.size().x - 12.0, r.top() + tokens::SPACE_4), vec2(g.size().x + 12.0, 16.0));
+            p.rect_filled(b, CornerRadius::same(8), col.accent);
+            p.galley(b.center() - g.size() / 2.0, g, col.on_accent);
+        }
     }
 }
 
@@ -1099,10 +1109,11 @@ impl Start {
             if left > clip.right() || left + gw < clip.left() {
                 continue;
             }
-            // ---- chữ đầu nhóm: bấm để thu nhỏ
+            // ---- chữ đầu nhóm: bấm để thu nhỏ; cả dải trên các cột app của nhóm bấm được (chỉ chữ
+            // thì quá bé để nhắm)
             let label = l.map_or_else(|| t!("start.new_apps").to_string(), |c| c.to_string());
             let lg = p.layout_no_wrap(label, FontId::new(20.0, w11ui::style::bold()), col.text_primary);
-            let head = Rect::from_min_size(pos2(left - 4.0, body.top()), vec2(lg.size().x + 8.0, GROUP_HEAD - GAP));
+            let head = Rect::from_min_size(pos2(left - 4.0, body.top()), vec2(gw.max(lg.size().x) + 8.0, GROUP_HEAD - GAP));
             let resp = gui.interact(head, Id::unique(("metro-letter", *l)), Sense::click());
             let hov = ctx.animate_bool_with_time(Id::unique(("metro-letter-hov", *l)), resp.hovered(), 0.12);
             if hov > 0.0 {

@@ -28,6 +28,8 @@ pub struct Config {
     /// Hiện mục Đề xuất (app mới cài, file mở gần đây) ở trang đầu của menu Start; tắt thì phần
     /// app ghim chiếm hết chỗ.
     pub recommended: bool,
+    /// App mới cài tự ghim vào Start (menu Start: cuối lưới ghim; Start screen: tile medium).
+    pub pin_new_apps: bool,
     /// Cỡ icon (điểm logic, chưa nhân scale của màn hình).
     pub icon_size: f32,
     /// Phóng to icon dưới con trỏ: 1.0 = tắt, 1.5 = to gấp rưỡi.
@@ -180,6 +182,7 @@ impl Default for Config {
             start_picture: String::new(),
             tile_anim: TileAnim::Off,
             recommended: true,
+            pin_new_apps: false,
             icon_size: 40.0,
             magnify: 1.6,
             margin: 3.0,

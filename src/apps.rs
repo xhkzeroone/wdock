@@ -21,6 +21,8 @@ pub struct Apps {
     actions: HashMap<String, Vec<AppAction>>,
     /// desktop file ID → lúc dock thấy app lần đầu (giây Unix); chỉ app mới cài sau lần chạy đầu.
     added: HashMap<String, u64>,
+    /// App vừa cài, thấy lần đầu ở lần đọc này (để tự ghim vào Start nếu bật).
+    pub just_added: Vec<String>,
 }
 
 /// Giây Unix hiện tại.
@@ -39,23 +41,28 @@ fn seen_path() -> PathBuf {
 
 /// Ghi nhận các app chưa thấy bao giờ (lúc thấy = `now`); lần đầu (chưa có file) thì mọi app đều
 /// tính là có sẵn. Trả các app thấy lần đầu khác 0.
-fn track_seen(ids: &[&str], now: u64) -> HashMap<String, u64> {
+/// Trả (app mới cài còn trong hạn → lúc thấy lần đầu, app vừa thấy lần đầu ở lần đọc này).
+fn track_seen(ids: &[&str], now: u64) -> (HashMap<String, u64>, Vec<String>) {
     let p = seen_path();
     let old: Option<HashMap<String, u64>> = fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok());
     let first = old.is_none();
     let mut seen = old.unwrap_or_default();
     let mut changed = first;
+    let mut just = vec![];
     for id in ids {
         if !seen.contains_key(*id) {
             seen.insert(id.to_string(), if first { 0 } else { now });
             changed = true;
+            if !first {
+                just.push(id.to_string());
+            }
         }
     }
     if changed {
         save_seen(&p, &seen);
     }
     seen.retain(|_, t| *t > 0);
-    seen
+    (seen, just)
 }
 
 fn save_seen(p: &std::path::Path, seen: &HashMap<String, u64>) {
@@ -173,8 +180,8 @@ impl Apps {
             }
         }
         let ids: Vec<&str> = db.all().iter().map(|a| a.id.as_str()).collect();
-        let added = track_seen(&ids, now());
-        Apps { db, by_id, by_wmclass, by_last, by_exec, actions, added }
+        let (added, just_added) = track_seen(&ids, now());
+        Apps { db, by_id, by_wmclass, by_last, by_exec, actions, added, just_added }
     }
 
     /// Desktop action của app (rỗng nếu không có).
